@@ -108,7 +108,14 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           )}
 
           {/* Pay button */}
-          {!isPaid && <PayButton invoiceId={invoice.id} amount={invoice.totalAmount + invoice.mdrAmount} />}
+          {!isPaid && (
+            <PayButton 
+              invoiceId={invoice.id} 
+              amount={invoice.totalAmount + invoice.mdrAmount} 
+              dokuOrderId={invoice.dokuOrderId || undefined}
+              dokuPaymentUrl={invoice.dokuPaymentUrl || undefined}
+            />
+          )}
         </div>
       </div>
 

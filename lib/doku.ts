@@ -75,6 +75,7 @@ export async function createQrisOrder(params: {
   name: string
   description: string
   invoiceId?: string
+  appUrl?: string
 }) {
   const clientId = (process.env.DOKU_CLIENT_ID || "").trim()
   const secretKey = (process.env.DOKU_SECRET_KEY || "").trim()
@@ -85,6 +86,7 @@ export async function createQrisOrder(params: {
   const requestTarget = "/checkout/v1/payment"
 
   const appUrl =
+    params.appUrl ||
     process.env.NEXT_PUBLIC_APP_URL ||
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000")
 
@@ -188,3 +190,52 @@ export function verifyDokuCallback(body: string, headers: Record<string, string>
 
   return expected === signature
 }
+
+export async function checkDokuOrderStatus(orderId: string) {
+  const clientId = (process.env.DOKU_CLIENT_ID || "").trim()
+  const secretKey = (process.env.DOKU_SECRET_KEY || "").trim()
+  const baseUrl = getBaseUrl()
+  const requestId = generateRequestId()
+  const requestTimestamp = generateTimestamp()
+  const requestTarget = `/orders/v1/status/${orderId}`
+
+  const { signature } = generateSignatureAndDigest({
+    clientId,
+    requestId,
+    requestTimestamp,
+    requestTarget,
+    body: "",
+    secretKey,
+  })
+
+  const headers = {
+    "Client-Id": clientId,
+    "Request-Id": requestId,
+    "Request-Timestamp": requestTimestamp,
+    "Signature": signature,
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}${requestTarget}`, {
+      method: "GET",
+      headers,
+    })
+
+    if (!res.ok) {
+      const errText = await res.text()
+      console.error(`[DOKU Check Status] Failed for ${orderId}: ${res.status} ${errText}`)
+      return null
+    }
+
+    const data = await res.json()
+    console.log(`[DOKU Check Status] Result for ${orderId}:`, JSON.stringify(data))
+    return data as {
+      transaction?: { status?: string; payment_channel?: string; date?: string }
+      order?: { invoice_number?: string; amount?: number; status?: string }
+    }
+  } catch (err: any) {
+    console.error("[DOKU Check Status] Exception:", err)
+    return null
+  }
+}
+
