@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, useEffect } from "react"
 import { addMember, updateMember, removeMember } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import type { Member } from "@/lib/db/schema"
@@ -18,6 +18,10 @@ export default function MembersClient({ initialMembers }: Props) {
   const [isPending, startTransition] = useTransition()
   const router = useRouter()
 
+  useEffect(() => {
+    setMembers(initialMembers)
+  }, [initialMembers])
+
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
     const { name, value, type } = e.target
     setForm((f) => ({ ...f, [name]: type === "checkbox" ? (e.target as HTMLInputElement).checked : value }))
@@ -26,20 +30,36 @@ export default function MembersClient({ initialMembers }: Props) {
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    const tempMember: Member = {
+      id: "temp-" + Date.now(),
+      email: form.email.toLowerCase().trim(),
+      name: form.name || null,
+      phone: form.phone || null,
+      address: form.address || null,
+      isAdmin: form.isAdmin,
+      isActive: true,
+      addedBy: "Admin",
+      createdAt: new Date() as any,
+      updatedAt: new Date() as any,
+    }
+    setMembers((prev) => [tempMember, ...prev])
+    setForm({ email: "", name: "", phone: "", address: "", isAdmin: false })
+    setShowAdd(false)
+
     startTransition(async () => {
       try {
         await addMember(form)
-        setForm({ email: "", name: "", phone: "", address: "", isAdmin: false })
-        setShowAdd(false)
         router.refresh()
       } catch (err: any) {
         setError(err.message)
+        setMembers(initialMembers)
       }
     })
   }
 
   async function handleRemove(id: string) {
     if (!confirm("Nonaktifkan anggota ini?")) return
+    setMembers((prev) => prev.filter((m) => m.id !== id))
     startTransition(async () => {
       await removeMember(id)
       router.refresh()
@@ -47,6 +67,7 @@ export default function MembersClient({ initialMembers }: Props) {
   }
 
   async function toggleAdmin(member: Member) {
+    setMembers((prev) => prev.map((m) => m.id === member.id ? { ...m, isAdmin: !m.isAdmin } : m))
     startTransition(async () => {
       await updateMember(member.id, { isAdmin: !member.isAdmin })
       router.refresh()

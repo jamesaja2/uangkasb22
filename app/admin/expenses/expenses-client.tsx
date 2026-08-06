@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, useEffect } from "react"
 import { addExpense, deleteExpense } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import { format } from "date-fns"
@@ -14,6 +14,7 @@ function formatRupiah(n: number) {
 const CATEGORIES = ["Konsumsi", "Acara", "Operasional", "Perlengkapan", "Lain-lain"]
 
 export default function ExpensesClient({ initialExpenses }: { initialExpenses: Expense[] }) {
+  const [expenses, setExpenses] = useState<Expense[]>(initialExpenses)
   const [modalOpen, setModalOpen] = useState(false)
   const [title, setTitle] = useState("")
   const [category, setCategory] = useState("Konsumsi")
@@ -23,6 +24,10 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
   const router = useRouter()
+
+  useEffect(() => {
+    setExpenses(initialExpenses)
+  }, [initialExpenses])
 
   function showToast(msg: string) {
     setToast(msg)
@@ -36,41 +41,60 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
       return
     }
 
+    // Optimistic instant add!
+    const tempExp: Expense = {
+      id: "temp-" + Date.now(),
+      title,
+      category,
+      amount: Number(amount),
+      date: new Date(date) as any,
+      description: description || null,
+      createdBy: "Admin",
+      createdAt: new Date() as any,
+      updatedAt: new Date() as any,
+    }
+    setExpenses(prev => [tempExp, ...prev])
+    setModalOpen(false)
+    setTitle("")
+    setAmount("")
+    setDescription("")
+    showToast("⚡ Pengeluaran berhasil dicatat!")
+
     startTransition(async () => {
       try {
         await addExpense({
-          title,
-          category,
-          amount: Number(amount),
+          title: tempExp.title,
+          category: tempExp.category,
+          amount: tempExp.amount,
           date,
-          description,
+          description: tempExp.description || undefined,
         })
-        setModalOpen(false)
-        setTitle("")
-        setAmount("")
-        setDescription("")
-        showToast("Pengeluaran berhasil dicatat!")
         router.refresh()
       } catch (err: any) {
         showToast("Error: " + err.message)
+        setExpenses(initialExpenses)
       }
     })
   }
 
   async function handleDelete(id: string, expTitle: string) {
     if (!confirm(`Hapus catatan pengeluaran "${expTitle}"?`)) return
+    // Optimistic instant delete!
+    setExpenses(prev => prev.filter(e => e.id !== id))
+    showToast("⚡ Pengeluaran berhasil dihapus!")
+
     startTransition(async () => {
       try {
         await deleteExpense(id)
-        showToast("Pengeluaran berhasil dihapus.")
         router.refresh()
       } catch (err: any) {
         showToast("Error: " + err.message)
+        setExpenses(initialExpenses)
       }
     })
   }
 
-  const totalExpense = initialExpenses.reduce((sum, item) => sum + item.amount, 0)
+  const totalExpense = expenses.reduce((sum, item) => sum + item.amount, 0)
 
   return (
     <div className="space-y-6">
@@ -242,14 +266,14 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {initialExpenses.length === 0 && (
+              {expenses.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground text-sm">
                     Belum ada riwayat pengeluaran kas yang tercatat.
                   </td>
                 </tr>
               )}
-              {initialExpenses.map((exp) => (
+              {expenses.map((exp) => (
                 <tr key={exp.id} className="hover:bg-muted/30 transition-colors group">
                   <td className="px-6 py-4 text-muted-foreground whitespace-nowrap">
                     {format(new Date(exp.date), "dd MMM yyyy", { locale: localeId })}

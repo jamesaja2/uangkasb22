@@ -4,7 +4,9 @@ import { db, pool } from "@/lib/db"
 import { members, settings, billingPeriods, invoices, paymentLogs, expenses } from "@/lib/db/schema"
 import { eq, and, desc } from "drizzle-orm"
 
+let isExpensesTableChecked = false
 async function ensureExpensesTable() {
+  if (isExpensesTableChecked) return
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS expenses (
@@ -19,6 +21,7 @@ async function ensureExpensesTable() {
         "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW()
       );
     `)
+    isExpensesTableChecked = true
   } catch (e) {
     console.error("[v0] Failed ensuring expenses table:", e)
   }
@@ -63,6 +66,7 @@ export async function addMember(data: {
     .returning()
 
   revalidatePath("/admin/members")
+  revalidatePath("/", "layout")
   return member
 }
 
@@ -73,12 +77,14 @@ export async function updateMember(
   await requireAdmin()
   await db.update(members).set({ ...data, updatedAt: new Date() }).where(eq(members.id, id))
   revalidatePath("/admin/members")
+  revalidatePath("/", "layout")
 }
 
 export async function removeMember(id: string) {
   await requireAdmin()
   await db.update(members).set({ isActive: false, updatedAt: new Date() }).where(eq(members.id, id))
   revalidatePath("/admin/members")
+  revalidatePath("/", "layout")
 }
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
@@ -224,6 +230,7 @@ export async function markAsPaidCash(invoiceId: string, note?: string) {
 
   revalidatePath("/admin/invoices")
   revalidatePath("/admin")
+  revalidatePath("/", "layout")
 }
 
 export async function applyPenalties() {
@@ -383,6 +390,7 @@ export async function addExpense(data: {
 
   revalidatePath("/admin/expenses")
   revalidatePath("/admin")
+  revalidatePath("/", "layout")
   return exp
 }
 
@@ -392,4 +400,5 @@ export async function deleteExpense(id: string) {
   await db.delete(expenses).where(eq(expenses.id, id))
   revalidatePath("/admin/expenses")
   revalidatePath("/admin")
+  revalidatePath("/", "layout")
 }

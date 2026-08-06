@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, useEffect } from "react"
 import { markAsPaidCash, applyPenalties, sendReminderEmails } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import { StatusBadge } from "@/components/status-badge"
@@ -15,6 +15,7 @@ function formatRupiah(n: number) {
 type Row = { invoice: Invoice; period: BillingPeriod | null }
 
 export default function InvoicesClient({ initialInvoices }: { initialInvoices: Row[] }) {
+  const [invoices, setInvoices] = useState<Row[]>(initialInvoices)
   const [filter, setFilter] = useState<"all" | "unpaid" | "overdue" | "paid">("all")
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
@@ -22,24 +23,36 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
   const [cashNote, setCashNote] = useState("")
   const router = useRouter()
 
+  useEffect(() => {
+    setInvoices(initialInvoices)
+  }, [initialInvoices])
+
   function showToast(msg: string) {
     setToast(msg)
     setTimeout(() => setToast(null), 3500)
   }
 
-  const filtered = initialInvoices.filter((r) => filter === "all" || r.invoice.status === filter)
+  const filtered = invoices.filter((r) => filter === "all" || r.invoice.status === filter)
 
   async function handleMarkCash() {
     if (!cashModal) return
+    const targetId = cashModal.invoice.id
+    // Optimistic instant update in 0ms!
+    setInvoices(prev => prev.map(r => r.invoice.id === targetId ? {
+      ...r,
+      invoice: { ...r.invoice, status: "paid" as any, paymentMethod: "cash" }
+    } : r))
+    setCashModal(null)
+    setCashNote("")
+    showToast("⚡ Tagihan berhasil ditandai sebagai lunas (cash)!")
+
     startTransition(async () => {
       try {
-        await markAsPaidCash(cashModal.invoice.id, cashNote)
-        setCashModal(null)
-        setCashNote("")
-        showToast("Tagihan berhasil ditandai sebagai lunas (cash).")
+        await markAsPaidCash(targetId, cashNote)
         router.refresh()
       } catch (e: any) {
         showToast("Error: " + e.message)
+        setInvoices(initialInvoices)
       }
     })
   }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, useEffect } from "react"
 import { markAsPaidCash } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import { StatusBadge } from "@/components/status-badge"
@@ -16,11 +16,16 @@ function formatRupiah(n: number) {
 type Row = { invoice: Invoice; period: BillingPeriod | null }
 
 export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
+  const [rows, setRows] = useState(recent)
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
   const [cashModal, setCashModal] = useState<Row | null>(null)
   const [cashNote, setCashNote] = useState("")
   const router = useRouter()
+
+  useEffect(() => {
+    setRows(recent)
+  }, [recent])
 
   function showToast(msg: string) {
     setToast(msg)
@@ -29,15 +34,23 @@ export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
 
   async function handleMarkCash() {
     if (!cashModal) return
+    const targetId = cashModal.invoice.id
+    // Optimistic instant update in 0ms!
+    setRows(prev => prev.map(r => r.invoice.id === targetId ? {
+      ...r,
+      invoice: { ...r.invoice, status: "paid" as any, paymentMethod: "cash" }
+    } : r))
+    setCashModal(null)
+    setCashNote("")
+    showToast("⚡ Tagihan berhasil dicentang lunas (Cash)!")
+
     startTransition(async () => {
       try {
-        await markAsPaidCash(cashModal.invoice.id, cashNote)
-        setCashModal(null)
-        setCashNote("")
-        showToast("Tagihan berhasil dicentang lunas (Cash).")
+        await markAsPaidCash(targetId, cashNote)
         router.refresh()
       } catch (e: any) {
         showToast("Error: " + e.message)
+        setRows(recent)
       }
     })
   }
@@ -128,14 +141,14 @@ export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {recent.length === 0 && (
+            {rows.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-6 py-10 text-center text-muted-foreground text-sm">
                   Belum ada tagihan. Generate tagihan di menu <Link href="/admin/billing" className="text-primary hover:underline font-medium">Generate Tagihan</Link>.
                 </td>
               </tr>
             )}
-            {recent.map(({ invoice, period }) => (
+            {rows.map(({ invoice, period }) => (
               <tr key={invoice.id} className="hover:bg-muted/30 transition-colors">
                 <td className="px-6 py-4 font-medium text-foreground">{invoice.memberEmail}</td>
                 <td className="px-6 py-4 text-muted-foreground">
