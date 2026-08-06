@@ -5,7 +5,7 @@ import { markAsPaidCash } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import { StatusBadge } from "@/components/status-badge"
 import Link from "next/link"
-import type { Invoice, BillingPeriod } from "@/lib/db/schema"
+import type { Invoice, BillingPeriod, Member } from "@/lib/db/schema"
 
 const MONTHS_ID = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
 
@@ -13,7 +13,7 @@ function formatRupiah(n: number) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
 }
 
-type Row = { invoice: Invoice; period: BillingPeriod | null }
+type Row = { invoice: Invoice; period: BillingPeriod | null; member?: Member | null }
 
 export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
   const [rows, setRows] = useState(recent)
@@ -68,7 +68,7 @@ export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
           <div className="bg-card rounded-2xl border border-border shadow-xl w-full max-w-md p-6">
             <h2 className="font-heading font-bold text-lg text-foreground mb-1">Centang Lunas via Cash</h2>
             <p className="text-sm text-muted-foreground mb-5">
-              Tandai pembayaran langsung (tunai/offline) untuk anggota <strong>{cashModal.invoice.memberEmail}</strong>.
+              Tandai pembayaran langsung (tunai/offline) untuk anggota <strong>{cashModal.member?.name || cashModal.invoice.memberEmail.split("@")[0]}</strong>.
             </p>
             <div className="bg-muted rounded-xl p-4 mb-5 space-y-1 text-sm">
               <div className="flex justify-between">
@@ -133,7 +133,7 @@ export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/40">
-              <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Email Anggota</th>
+              <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nama Anggota</th>
               <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Periode</th>
               <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Total</th>
               <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Status</th>
@@ -148,9 +148,11 @@ export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
                 </td>
               </tr>
             )}
-            {rows.map(({ invoice, period }) => (
+            {rows.map(({ invoice, period, member }) => (
               <tr key={invoice.id} className="hover:bg-muted/30 transition-colors">
-                <td className="px-6 py-4 font-medium text-foreground">{invoice.memberEmail}</td>
+                <td className="px-6 py-4 font-semibold text-foreground">
+                  {member?.name || invoice.memberEmail.split("@")[0]}
+                </td>
                 <td className="px-6 py-4 text-muted-foreground">
                   {period ? `${MONTHS_ID[(period.month ?? 1) - 1]} ${period.year}` : "-"}
                 </td>
@@ -159,7 +161,7 @@ export function DashboardRecentInvoices({ recent }: { recent: Row[] }) {
                 <td className="px-6 py-4 text-right">
                   {invoice.status !== "paid" ? (
                     <button
-                      onClick={() => setCashModal({ invoice, period })}
+                      onClick={() => setCashModal({ invoice, period, member })}
                       className="inline-flex items-center gap-1.5 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-xl font-semibold hover:bg-emerald-500/20 transition-all shadow-sm"
                       title="Centang Lunas via Pembayaran Cash/Tunai"
                     >

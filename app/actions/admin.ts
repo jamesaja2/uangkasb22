@@ -222,9 +222,11 @@ export async function getInvoicesWithPeriod() {
     .select({
       invoice: invoices,
       period: billingPeriods,
+      member: members,
     })
     .from(invoices)
     .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
+    .leftJoin(members, eq(invoices.memberEmail, members.email))
     .orderBy(desc(invoices.createdAt))
 
   return rows

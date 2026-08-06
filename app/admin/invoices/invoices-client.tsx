@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect } from "react"
 import { markAsPaidCash, applyPenalties, sendReminderEmails } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import { StatusBadge } from "@/components/status-badge"
-import type { Invoice, BillingPeriod } from "@/lib/db/schema"
+import type { Invoice, BillingPeriod, Member } from "@/lib/db/schema"
 
 const MONTHS_ID = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
 
@@ -12,7 +12,7 @@ function formatRupiah(n: number) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
 }
 
-type Row = { invoice: Invoice; period: BillingPeriod | null }
+type Row = { invoice: Invoice; period: BillingPeriod | null; member?: Member | null }
 
 export default function InvoicesClient({ initialInvoices }: { initialInvoices: Row[] }) {
   const [invoices, setInvoices] = useState<Row[]>(initialInvoices)
@@ -110,7 +110,7 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
           <div className="bg-card rounded-2xl border border-border shadow-xl w-full max-w-md p-6">
             <h2 className="font-heading font-bold text-lg text-foreground mb-1">Konfirmasi Pembayaran Cash</h2>
             <p className="text-sm text-muted-foreground mb-5">
-              Tandai tagihan <strong>{cashModal.invoice.memberEmail}</strong> sebagai lunas dengan metode tunai.
+              Tandai tagihan <strong>{cashModal.member?.name || cashModal.invoice.memberEmail.split("@")[0]}</strong> sebagai lunas dengan metode tunai.
             </p>
             <div className="bg-muted rounded-xl p-4 mb-5 space-y-1 text-sm">
               <div className="flex justify-between">
@@ -219,9 +219,11 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
               {filtered.length === 0 && (
                 <tr><td colSpan={7} className="px-6 py-12 text-center text-muted-foreground">Tidak ada tagihan.</td></tr>
               )}
-              {filtered.map(({ invoice, period }) => (
+              {filtered.map(({ invoice, period, member }) => (
                 <tr key={invoice.id} className="hover:bg-muted/30 transition-colors">
-                  <td className="px-6 py-3 font-medium text-foreground">{invoice.memberEmail}</td>
+                  <td className="px-6 py-3 font-semibold text-foreground">
+                    {member?.name || invoice.memberEmail.split("@")[0]}
+                  </td>
                   <td className="px-6 py-3 text-muted-foreground">
                     {period ? `${MONTHS_ID[(period.month ?? 1) - 1]} ${period.year}` : "-"}
                   </td>
@@ -234,7 +236,7 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
                   <td className="px-6 py-3">
                     {invoice.status !== "paid" ? (
                       <button
-                        onClick={() => setCashModal({ invoice, period })}
+                        onClick={() => setCashModal({ invoice, period, member })}
                         className="inline-flex items-center gap-1 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-3 py-1.5 rounded-xl font-semibold hover:bg-emerald-500/20 transition-all shadow-sm"
                         title="Centang Lunas via Pembayaran Cash/Tunai"
                       >
