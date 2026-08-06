@@ -67,11 +67,16 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
   }
 
   async function handleSendReminders() {
-    if (!confirm("Kirim email reminder ke semua anggota yang belum bayar?")) return
+    if (!confirm("Kirim email reminder ke semua anggota yang belum bayar / terlambat?")) return
+    showToast("⏳ Mengirim email reminder via SMTP...")
     startTransition(async () => {
-      const result = await sendReminderEmails()
-      showToast(`Berhasil mengirim ${result.sent} email reminder.`)
-      router.refresh()
+      try {
+        const result = await sendReminderEmails()
+        showToast(`✔ Berhasil mengirim ${result.sent} email reminder!` + (result.error ? ` (Sebagian gagal: ${result.error})` : ""))
+        router.refresh()
+      } catch (e: any) {
+        showToast("❌ " + (e.message || String(e)))
+      }
     })
   }
 

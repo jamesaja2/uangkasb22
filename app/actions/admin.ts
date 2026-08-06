@@ -2,7 +2,7 @@
 
 import { db, pool } from "@/lib/db"
 import { members, settings, billingPeriods, invoices, paymentLogs, expenses } from "@/lib/db/schema"
-import { eq, and, desc } from "drizzle-orm"
+import { eq, and, desc, ne } from "drizzle-orm"
 import { checkAndApplyPenalties } from "@/lib/penalty"
 
 let isExpensesTableChecked = false
@@ -31,7 +31,7 @@ import { requireAdmin } from "./auth"
 import { revalidatePath } from "next/cache"
 import { randomUUID } from "crypto"
 import { addDays, setDate, startOfMonth } from "date-fns"
-import { sendInvoiceEmail } from "@/lib/email"
+import { sendInvoiceEmail, sendPaymentSuccessEmail } from "@/lib/email"
 
 // ─── Members ──────────────────────────────────────────────────────────────────
 
@@ -235,6 +235,19 @@ export async function markAsPaidCash(invoiceId: string, note?: string) {
     createdBy: session.user.email,
   })
 
+  const [period] = await db.select().from(billingPeriods).where(eq(billingPeriods.id, inv.billingPeriodId)).limit(1)
+  const cfg = await getSettings()
+  await sendPaymentSuccessEmail({
+    to: inv.memberEmail,
+    orgName: cfg?.organizationName ?? "KasKu Arisan",
+    month: period?.month,
+    year: period?.year,
+    amount: inv.baseAmount + inv.penaltyAmount,
+    method: "Cash (Tunai)",
+    paidAt: new Date(),
+    invoiceId,
+  })
+
   revalidatePath("/admin/invoices")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
@@ -261,39 +274,48 @@ export async function sendReminderEmails(invoiceId?: string) {
       .where(eq(invoices.id, invoiceId))
     targetInvoices = rows
   } else {
-    // Send to all unpaid/overdue
+    // Send to all unpaid/overdue (status non-paid)
     targetInvoices = await db
       .select({ invoice: invoices, period: billingPeriods })
       .from(invoices)
       .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
-      .where(eq(invoices.status, "unpaid"))
+      .where(ne(invoices.status, "paid"))
+  }
+
+  if (targetInvoices.length === 0) {
+    throw new Error("Tidak ada tagihan belum dibayar/terlambat saat ini.")
   }
 
   let sent = 0
+  let lastError = ""
   for (const { invoice: inv, period } of targetInvoices) {
     if (!period) continue
-    try {
-      await sendInvoiceEmail({
-        to: inv.memberEmail,
-        orgName: cfg?.organizationName ?? "KasKu Arisan",
-        month: period.month,
-        year: period.year,
-        baseAmount: inv.baseAmount,
-        penaltyAmount: inv.penaltyAmount,
-        totalAmount: inv.totalAmount,
-        dueDate: new Date(period.dueDate),
-        invoiceId: inv.id,
-        status: inv.status,
-      })
+    const res = await sendInvoiceEmail({
+      to: inv.memberEmail,
+      orgName: cfg?.organizationName ?? "KasKu Arisan",
+      month: period.month,
+      year: period.year,
+      baseAmount: inv.baseAmount,
+      penaltyAmount: inv.penaltyAmount,
+      totalAmount: inv.totalAmount,
+      dueDate: new Date(period.dueDate),
+      invoiceId: inv.id,
+      status: inv.status,
+    })
+    if (res.success) {
       await db.update(invoices).set({ reminderSentAt: new Date() }).where(eq(invoices.id, inv.id))
       sent++
-    } catch (e) {
-      console.error("[v0] Email send failed:", e)
+    } else {
+      lastError = res.error || "Gagal mengirim ke server SMTP"
     }
   }
 
+  if (sent === 0 && lastError) {
+    throw new Error("Gagal mengirim email SMTP: " + lastError)
+  }
+
   revalidatePath("/admin/invoices")
-  return { sent }
+  return { sent, error: lastError }
 }
 
 export async function getAdminDashboardStats() {

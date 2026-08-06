@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { headers } from "next/headers"
 import { db } from "@/lib/db"
-import { invoices, paymentLogs } from "@/lib/db/schema"
+import { invoices, paymentLogs, billingPeriods, settings } from "@/lib/db/schema"
 import { eq } from "drizzle-orm"
 import { checkDokuOrderStatus } from "@/lib/doku"
 import { randomUUID } from "crypto"
+import { sendPaymentSuccessEmail } from "@/lib/email"
 
 export async function POST(req: NextRequest) {
   try {
@@ -73,6 +74,19 @@ export async function POST(req: NextRequest) {
           method: "qris",
           status: "paid",
           note: `DOKU QRIS - verifikasi manual status untuk order ${inv.dokuOrderId}`,
+        })
+
+        const [period] = await db.select().from(billingPeriods).where(eq(billingPeriods.id, inv.billingPeriodId)).limit(1)
+        const [cfg] = await db.select().from(settings).limit(1)
+        await sendPaymentSuccessEmail({
+          to: inv.memberEmail,
+          orgName: cfg?.organizationName ?? "KasKu Arisan",
+          month: period?.month,
+          year: period?.year,
+          amount: inv.totalAmount || (inv.baseAmount + inv.penaltyAmount + inv.mdrAmount),
+          method: "QRIS DOKU",
+          paidAt: new Date(),
+          invoiceId: inv.id,
         })
       }
 
