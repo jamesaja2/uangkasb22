@@ -78,7 +78,7 @@ export default async function AdminDashboard() {
         <div className="bg-card rounded-2xl border border-border p-6 shadow-sm">
           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Total Pemasukan</p>
           <p className="font-heading text-2xl font-bold text-emerald-600">{formatRupiah(stats.totalCollected)}</p>
-          <p className="text-xs text-muted-foreground mt-1">Dari Cash &amp; QRIS</p>
+          <p className="text-xs text-muted-foreground mt-1">Iuran: {formatRupiah(stats.totalInvoiceIncome || 0)} | Lainnya: {formatRupiah(stats.totalOtherIncome || 0)}</p>
         </div>
         <div className="bg-card rounded-2xl border border-border p-6 shadow-sm">
           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Total Pengeluaran</p>

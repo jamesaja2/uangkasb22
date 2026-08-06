@@ -1,7 +1,7 @@
 "use server"
 
 import { db, pool } from "@/lib/db"
-import { members, settings, billingPeriods, invoices, paymentLogs, expenses } from "@/lib/db/schema"
+import { members, settings, billingPeriods, invoices, paymentLogs, expenses, otherIncomes } from "@/lib/db/schema"
 import { eq, and, desc, ne } from "drizzle-orm"
 import { checkAndApplyPenalties } from "@/lib/penalty"
 
@@ -25,6 +25,28 @@ async function ensureExpensesTable() {
     isExpensesTableChecked = true
   } catch (e) {
     console.error("[v0] Failed ensuring expenses table:", e)
+  }
+}
+let isOtherIncomesTableChecked = false
+async function ensureOtherIncomesTable() {
+  if (isOtherIncomesTableChecked) return
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS other_incomes (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        date TIMESTAMP NOT NULL,
+        description TEXT,
+        "createdBy" TEXT NOT NULL,
+        "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+        "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `)
+    isOtherIncomesTableChecked = true
+  } catch (e) {
+    console.error("[v0] Failed ensuring other_incomes table:", e)
   }
 }
 import { requireAdmin } from "./auth"
@@ -321,16 +343,20 @@ export async function sendReminderEmails(invoiceId?: string) {
 export async function getAdminDashboardStats() {
   await requireAdmin()
   await ensureExpensesTable()
+  await ensureOtherIncomesTable()
   await checkAndApplyPenalties()
   const allInvoices = await db.select().from(invoices)
   const allMembers = await db.select().from(members).where(eq(members.isActive, true))
   const allExpenses = await db.select().from(expenses)
+  const allOtherIncomes = await db.select().from(otherIncomes)
 
   const paid = allInvoices.filter((i) => i.status === "paid")
   const unpaid = allInvoices.filter((i) => i.status === "unpaid")
   const overdue = allInvoices.filter((i) => i.status === "overdue")
 
-  const totalCollected = paid.reduce((sum, i) => sum + i.baseAmount + i.penaltyAmount, 0)
+  const totalInvoiceIncome = paid.reduce((sum, i) => sum + i.baseAmount + i.penaltyAmount, 0)
+  const totalOtherIncome = allOtherIncomes.reduce((sum, i) => sum + i.amount, 0)
+  const totalCollected = totalInvoiceIncome + totalOtherIncome
   const totalPending = [...unpaid, ...overdue].reduce((sum, i) => sum + i.baseAmount + i.penaltyAmount, 0)
   const totalExpenses = allExpenses.reduce((sum, e) => sum + e.amount, 0)
   const netBalance = totalCollected - totalExpenses
@@ -341,6 +367,8 @@ export async function getAdminDashboardStats() {
     totalUnpaid: unpaid.length,
     totalOverdue: overdue.length,
     totalCollected,
+    totalInvoiceIncome,
+    totalOtherIncome,
     totalPending,
     totalExpenses,
     netBalance,
@@ -394,6 +422,52 @@ export async function deleteExpense(id: string) {
   await ensureExpensesTable()
   await db.delete(expenses).where(eq(expenses.id, id))
   revalidatePath("/admin/expenses")
+  revalidatePath("/admin")
+  revalidatePath("/", "layout")
+}
+
+// ─── Other Incomes (Pemasukan Lainnya) ────────────────────────────────────────
+
+export async function getOtherIncomes() {
+  await requireAdmin()
+  await ensureOtherIncomesTable()
+  return db.select().from(otherIncomes).orderBy(desc(otherIncomes.date), desc(otherIncomes.createdAt))
+}
+
+export async function addOtherIncome(data: {
+  title: string
+  category: string
+  amount: number
+  date: string
+  description?: string
+}) {
+  const { session } = await requireAdmin()
+  await ensureOtherIncomesTable()
+
+  const [inc] = await db
+    .insert(otherIncomes)
+    .values({
+      id: randomUUID(),
+      title: data.title,
+      category: data.category,
+      amount: Number(data.amount),
+      date: new Date(data.date),
+      description: data.description,
+      createdBy: session.user.email,
+    })
+    .returning()
+
+  revalidatePath("/admin/incomes")
+  revalidatePath("/admin")
+  revalidatePath("/", "layout")
+  return inc
+}
+
+export async function deleteOtherIncome(id: string) {
+  await requireAdmin()
+  await ensureOtherIncomesTable()
+  await db.delete(otherIncomes).where(eq(otherIncomes.id, id))
+  revalidatePath("/admin/incomes")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
 }

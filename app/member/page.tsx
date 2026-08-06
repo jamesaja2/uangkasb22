@@ -1,11 +1,15 @@
-import { getMyStats, getMyInvoices } from "@/app/actions/member"
+import { getMyStats, getMyInvoices, getMemberFinancialTransparency } from "@/app/actions/member"
 import { StatCard } from "@/components/stat-card"
 import { StatusBadge } from "@/components/status-badge"
 import { formatRupiah, formatBulan } from "@/lib/utils"
 import Link from "next/link"
 
 export default async function MemberDashboardPage() {
-  const [stats, invoices] = await Promise.all([getMyStats(), getMyInvoices()])
+  const [stats, invoices, finData] = await Promise.all([
+    getMyStats(), 
+    getMyInvoices(), 
+    getMemberFinancialTransparency()
+  ])
 
   // Latest 3 invoices
   const recent = invoices.slice(0, 3)
@@ -16,11 +20,31 @@ export default async function MemberDashboardPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="font-heading text-2xl font-bold text-foreground">
-          Halo, {stats.member.name || stats.member.email.split("@")[0]}
-        </h1>
-        <p className="text-muted-foreground text-sm mt-0.5">Ringkasan iuran kas Anda</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-2xl font-bold text-foreground">
+            Halo, {stats.member.name || stats.member.email.split("@")[0]}
+          </h1>
+          <p className="text-muted-foreground text-sm mt-0.5">Ringkasan iuran dan status keuangan kas</p>
+        </div>
+      </div>
+
+      {/* Saldo Kas Banner */}
+      <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white rounded-2xl p-5 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <span className="text-xs font-bold tracking-widest uppercase text-emerald-200">Saldo Kas Bersih Saat Ini</span>
+          <p className="font-heading text-2xl font-extrabold mt-1">{formatRupiah(finData.saldoKas)}</p>
+          <p className="text-xs text-emerald-100/90 mt-0.5">Total Pemasukan ({formatRupiah(finData.totalPemasukan)}) — Pengeluaran ({formatRupiah(finData.totalPengeluaran)})</p>
+        </div>
+        <Link
+          href="/member/kas"
+          className="shrink-0 bg-white/10 hover:bg-white/20 text-white border border-white/30 text-xs font-bold px-4 py-2.5 rounded-xl transition-colors inline-flex items-center gap-2 shadow-sm"
+        >
+          <span>Lihat Rincian & Pengeluaran</span>
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </Link>
       </div>
 
       {/* Outstanding alert */}

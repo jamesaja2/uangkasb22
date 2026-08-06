@@ -126,6 +126,18 @@ export const expenses = pgTable("expenses", {
   updatedAt: timestamp("updatedAt").notNull().defaultNow(),
 })
 
+export const otherIncomes = pgTable("other_incomes", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  category: text("category").notNull(),
+  amount: integer("amount").notNull(),
+  date: timestamp("date").notNull(),
+  description: text("description"),
+  createdBy: text("createdBy").notNull(),
+  createdAt: timestamp("createdAt").notNull().defaultNow(),
+  updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+})
+
 export type Member = typeof members.$inferSelect
 export type NewMember = typeof members.$inferInsert
 export type Settings = typeof settings.$inferSelect
@@ -134,3 +146,6 @@ export type Invoice = typeof invoices.$inferSelect
 export type PaymentLog = typeof paymentLogs.$inferSelect
 export type Expense = typeof expenses.$inferSelect
 export type NewExpense = typeof expenses.$inferInsert
+export type OtherIncome = typeof otherIncomes.$inferSelect
+export type NewOtherIncome = typeof otherIncomes.$inferInsert
+
