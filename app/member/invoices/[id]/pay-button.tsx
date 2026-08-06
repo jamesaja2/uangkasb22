@@ -34,7 +34,7 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
       const res = await fetch("/api/doku/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoiceId, forceCreate }),
+        body: JSON.stringify({ invoiceId, forceCreate, appUrl: window.location.origin }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Gagal membuat order")

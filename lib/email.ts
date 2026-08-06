@@ -101,7 +101,7 @@ export async function sendInvoiceEmail(data: {
         <span class="total-value">${formatRupiah(data.totalAmount)}</span>
       </div>
       <div class="cta">
-        <a href="${process.env.NEXT_PUBLIC_APP_URL ?? process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000"}/member/invoices/${data.invoiceId}" class="btn">Bayar Sekarang via QRIS</a>
+        <a href="${process.env.NEXT_PUBLIC_APP_URL || "https://kas.jamestimothy.com"}/member/invoices/${data.invoiceId}" class="btn">Bayar Sekarang via QRIS</a>
       </div>
       <p style="font-size:12px;color:#9ca3af;text-align:center;">Atau bayar tunai langsung kepada admin.</p>
     </div>

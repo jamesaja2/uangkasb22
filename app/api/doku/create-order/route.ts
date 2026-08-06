@@ -10,7 +10,7 @@ export async function POST(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-  const { invoiceId, forceCreate } = await req.json()
+  const { invoiceId, forceCreate, appUrl: clientUrl } = await req.json()
   if (!invoiceId) return NextResponse.json({ error: "invoiceId required" }, { status: 400 })
 
   // Get invoice and verify ownership
@@ -46,16 +46,17 @@ export async function POST(req: NextRequest) {
 
   const orderId = `KAS-${invoiceId.substring(0, 8).toUpperCase()}-${Date.now()}`
 
-  // Dapatkan domain asal (origin) misal: https://kas.jamestimothy.com agar redirect setelah bayar kembali ke domain asli
+  // Gunakan URL dari browser klien atau domain resmi agar DOKU tidak pernah redirect ke .vercel.app
   const originHeader = req.headers.get("origin") || req.headers.get("referer")
-  let appUrl: string | undefined = undefined
-  if (originHeader) {
+  let derivedUrl = clientUrl
+  if (!derivedUrl && originHeader) {
     try {
-      appUrl = new URL(originHeader).origin
+      derivedUrl = new URL(originHeader).origin
     } catch {
       // abaikan kesalahan URL
     }
   }
+  const appUrl = derivedUrl || "https://kas.jamestimothy.com"
 
   try {
     const result = await createQrisOrder({

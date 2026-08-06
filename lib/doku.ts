@@ -88,7 +88,7 @@ export async function createQrisOrder(params: {
   const appUrl =
     params.appUrl ||
     process.env.NEXT_PUBLIC_APP_URL ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000")
+    "https://kas.jamestimothy.com"
 
   const returnUrl = params.invoiceId
     ? `${appUrl}/member/invoices/${params.invoiceId}`
