@@ -5,6 +5,7 @@ import { db } from "@/lib/db"
 import { invoices, members, billingPeriods, settings } from "@/lib/db/schema"
 import { eq, and } from "drizzle-orm"
 import { createQrisOrder } from "@/lib/doku"
+import { checkAndApplyPenalties } from "@/lib/penalty"
 
 export async function POST(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() })
@@ -12,6 +13,9 @@ export async function POST(req: NextRequest) {
 
   const { invoiceId, forceCreate, appUrl: clientUrl } = await req.json()
   if (!invoiceId) return NextResponse.json({ error: "invoiceId required" }, { status: 400 })
+
+  // Otomatis pastikan denda keterlambatan dihitung terbaru sebelum bayar
+  await checkAndApplyPenalties(session.user.email)
 
   // Get invoice and verify ownership
   const [row] = await db

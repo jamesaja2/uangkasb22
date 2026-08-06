@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, useEffect } from "react"
 import { generateBillingPeriod } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import type { BillingPeriod } from "@/lib/db/schema"
@@ -15,9 +15,14 @@ export default function BillingClient({ initialPeriods }: { initialPeriods: Bill
   const now = new Date()
   const [month, setMonth] = useState(now.getMonth() + 1)
   const [year, setYear] = useState(now.getFullYear())
+  const [dueDateStr, setDueDateStr] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-15`)
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
   const router = useRouter()
+
+  useEffect(() => {
+    setDueDateStr(`${year}-${String(month).padStart(2, "0")}-15`)
+  }, [month, year])
 
   function showToast(msg: string) {
     setToast(msg)
@@ -25,10 +30,10 @@ export default function BillingClient({ initialPeriods }: { initialPeriods: Bill
   }
 
   async function handleGenerate() {
-    if (!confirm(`Generate tagihan untuk ${MONTHS_ID[month - 1]} ${year}?`)) return
+    if (!confirm(`Generate tagihan untuk ${MONTHS_ID[month - 1]} ${year} dengan jatuh tempo ${dueDateStr}?`)) return
     startTransition(async () => {
       try {
-        await generateBillingPeriod(month, year)
+        await generateBillingPeriod(month, year, dueDateStr)
         showToast(`Tagihan ${MONTHS_ID[month - 1]} ${year} berhasil di-generate!`)
         router.refresh()
       } catch (e: any) {
@@ -54,8 +59,8 @@ export default function BillingClient({ initialPeriods }: { initialPeriods: Bill
 
       {/* Generate card */}
       <div className="bg-card rounded-2xl border border-border p-6 max-w-lg">
-        <h2 className="font-heading font-semibold text-foreground mb-5">Pilih Periode</h2>
-        <div className="grid grid-cols-2 gap-4 mb-6">
+        <h2 className="font-heading font-semibold text-foreground mb-5">Pilih Periode & Jatuh Tempo</h2>
+        <div className="grid grid-cols-2 gap-4 mb-4">
           <div>
             <label className="block text-sm font-medium text-foreground mb-1.5">Bulan</label>
             <select
@@ -82,9 +87,25 @@ export default function BillingClient({ initialPeriods }: { initialPeriods: Bill
           </div>
         </div>
 
+        <div className="mb-6">
+          <label className="block text-sm font-medium text-foreground mb-1.5">
+            Tanggal Jatuh Tempo <span className="text-destructive">*</span>
+          </label>
+          <input
+            type="date"
+            value={dueDateStr}
+            onChange={(e) => setDueDateStr(e.target.value)}
+            className="w-full border border-input rounded-lg px-3 py-2.5 text-sm bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            required
+          />
+          <p className="text-xs text-muted-foreground mt-1">
+            💡 Denda terhitung otomatis per kelipatan 1 minggu (7 hari) keterlambatan setelah tanggal di atas.
+          </p>
+        </div>
+
         <div className="bg-muted rounded-xl p-4 mb-6 text-sm text-muted-foreground space-y-1">
           <p>Sistem akan membuat tagihan untuk <strong className="text-foreground">semua anggota aktif</strong> pada periode yang dipilih.</p>
-          <p>Jika tagihan untuk periode ini sudah ada, duplikat tidak akan dibuat.</p>
+          <p>Jika tagihan untuk periode ini sudah ada, duplikat tidak akan dibuat dan tanggal jatuh tempo akan di-update.</p>
         </div>
 
         <button

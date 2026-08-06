@@ -5,9 +5,12 @@ import { invoices, billingPeriods, settings } from "@/lib/db/schema"
 import { eq, desc, and } from "drizzle-orm"
 import { requireMember } from "./auth"
 import { revalidatePath } from "next/cache"
+import { checkAndApplyPenalties } from "@/lib/penalty"
 
 export async function getMyInvoices() {
   const { member } = await requireMember()
+  await checkAndApplyPenalties(member.email)
+
   const rows = await db
     .select({
       invoice: invoices,
@@ -23,6 +26,8 @@ export async function getMyInvoices() {
 
 export async function getMyStats() {
   const { member } = await requireMember()
+  await checkAndApplyPenalties(member.email)
+
   const myInvoices = await db
     .select()
     .from(invoices)
@@ -43,6 +48,8 @@ export async function getMyStats() {
 
 export async function getMyInvoice(invoiceId: string) {
   const { member } = await requireMember()
+  await checkAndApplyPenalties(member.email)
+
   const [row] = await db
     .select({
       invoice: invoices,

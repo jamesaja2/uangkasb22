@@ -3,6 +3,7 @@
 import { db, pool } from "@/lib/db"
 import { members, settings, billingPeriods, invoices, paymentLogs, expenses } from "@/lib/db/schema"
 import { eq, and, desc } from "drizzle-orm"
+import { checkAndApplyPenalties } from "@/lib/penalty"
 
 let isExpensesTableChecked = false
 async function ensureExpensesTable() {
@@ -119,15 +120,15 @@ export async function getBillingPeriods() {
   return db.select().from(billingPeriods).orderBy(desc(billingPeriods.year), desc(billingPeriods.month))
 }
 
-export async function generateBillingPeriod(month: number, year: number) {
+export async function generateBillingPeriod(month: number, year: number, customDueDate?: string) {
   await requireAdmin()
   const cfg = await getSettings()
   const dueDay = cfg?.dueDayOfMonth ?? 10
 
-  // Compute due date: that month's due day
-  const dueDate = setDate(new Date(year, month - 1, 1), dueDay)
+  // Compute due date: use custom date if provided, otherwise fall back to settings due day
+  const dueDate = customDueDate ? new Date(customDueDate) : setDate(new Date(year, month - 1, 1), dueDay)
 
-  // Insert period
+  // Insert period or update existing
   let period: any
   const existing = await db
     .select()
@@ -137,6 +138,10 @@ export async function generateBillingPeriod(month: number, year: number) {
 
   if (existing.length > 0) {
     period = existing[0]
+    if (customDueDate) {
+      await db.update(billingPeriods).set({ dueDate }).where(eq(billingPeriods.id, period.id))
+      period.dueDate = dueDate
+    }
   } else {
     const [p] = await db
       .insert(billingPeriods)
@@ -179,6 +184,7 @@ export async function generateBillingPeriod(month: number, year: number) {
 
 export async function getAllInvoices(filters?: { status?: string; month?: number; year?: number }) {
   await requireAdmin()
+  await checkAndApplyPenalties()
   const rows = await db.select().from(invoices).orderBy(desc(invoices.createdAt))
 
   return rows.filter((inv) => {
@@ -189,6 +195,7 @@ export async function getAllInvoices(filters?: { status?: string; month?: number
 
 export async function getInvoicesWithPeriod() {
   await requireAdmin()
+  await checkAndApplyPenalties()
   const rows = await db
     .select({
       invoice: invoices,
@@ -235,45 +242,10 @@ export async function markAsPaidCash(invoiceId: string, note?: string) {
 
 export async function applyPenalties() {
   await requireAdmin()
-  const cfg = await getSettings()
-  const penaltyPerWeek = cfg?.penaltyPerWeek ?? 5000
-  const now = new Date()
-
-  // Get all overdue unpaid invoices
-  const overdueInvoices = await db
-    .select({ invoice: invoices, period: billingPeriods })
-    .from(invoices)
-    .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
-    .where(eq(invoices.status, "unpaid"))
-
-  let updated = 0
-  for (const { invoice: inv, period } of overdueInvoices) {
-    if (!period) continue
-    const dueDate = new Date(period.dueDate)
-    if (now <= dueDate) continue // not yet overdue
-
-    // Calculate weeks overdue
-    const msPerWeek = 7 * 24 * 60 * 60 * 1000
-    const weeksOverdue = Math.floor((now.getTime() - dueDate.getTime()) / msPerWeek)
-    if (weeksOverdue <= inv.penaltyWeeks) continue // already applied
-
-    const newPenalty = weeksOverdue * penaltyPerWeek
-    const mdrAmount = Math.ceil((inv.baseAmount + newPenalty) * (Number(cfg?.mdrPercent ?? 0.7) / 100))
-    const totalAmount = inv.baseAmount + newPenalty
-
-    await db.update(invoices).set({
-      penaltyAmount: newPenalty,
-      penaltyWeeks: weeksOverdue,
-      mdrAmount,
-      totalAmount,
-      status: "overdue",
-      updatedAt: new Date(),
-    }).where(eq(invoices.id, inv.id))
-    updated++
-  }
-
+  const result = await checkAndApplyPenalties()
   revalidatePath("/admin/invoices")
-  return { updated }
+  revalidatePath("/admin")
+  return result
 }
 
 export async function sendReminderEmails(invoiceId?: string) {
@@ -327,6 +299,7 @@ export async function sendReminderEmails(invoiceId?: string) {
 export async function getAdminDashboardStats() {
   await requireAdmin()
   await ensureExpensesTable()
+  await checkAndApplyPenalties()
   const allInvoices = await db.select().from(invoices)
   const allMembers = await db.select().from(members).where(eq(members.isActive, true))
   const allExpenses = await db.select().from(expenses)
