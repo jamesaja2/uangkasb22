@@ -17,6 +17,7 @@ type Row = { invoice: Invoice; period: BillingPeriod | null }
 export default function InvoicesClient({ initialInvoices }: { initialInvoices: Row[] }) {
   const [invoices, setInvoices] = useState<Row[]>(initialInvoices)
   const [filter, setFilter] = useState<"all" | "unpaid" | "overdue" | "paid">("all")
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>("all")
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
   const [cashModal, setCashModal] = useState<Row | null>(null)
@@ -32,7 +33,19 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
     setTimeout(() => setToast(null), 3500)
   }
 
-  const filtered = invoices.filter((r) => filter === "all" || r.invoice.status === filter)
+  const availablePeriods = Array.from(
+    new Map(
+      invoices
+        .filter((r) => r.period !== null)
+        .map((r) => [r.period!.id, r.period!])
+    ).values()
+  ).sort((a, b) => b.year - a.year || b.month - a.month)
+
+  const filtered = invoices.filter((r) => {
+    const matchStatus = filter === "all" || r.invoice.status === filter
+    const matchPeriod = selectedPeriodId === "all" || r.invoice.billingPeriodId === selectedPeriodId
+    return matchStatus && matchPeriod
+  })
 
   async function handleMarkCash() {
     if (!cashModal) return
@@ -67,12 +80,14 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
   }
 
   async function handleSendReminders() {
-    if (!confirm("Kirim email reminder ke semua anggota yang belum bayar / terlambat?")) return
-    showToast("⏳ Mengirim email reminder via SMTP...")
+    const periodObj = availablePeriods.find(p => p.id === selectedPeriodId)
+    const periodLabel = periodObj ? `Periode ${MONTHS_ID[periodObj.month - 1]} ${periodObj.year}` : "Semua Periode"
+    if (!confirm(`Kirim email reminder ke anggota yang belum bayar / terlambat pada [${periodLabel}]?`)) return
+    showToast(`⏳ Mengirim email reminder (${periodLabel}) via SMTP...`)
     startTransition(async () => {
       try {
-        const result = await sendReminderEmails()
-        showToast(`✔ Berhasil mengirim ${result.sent} email reminder!` + (result.error ? ` (Sebagian gagal: ${result.error})` : ""))
+        const result = await sendReminderEmails({ billingPeriodId: selectedPeriodId })
+        showToast(`✔ Berhasil mengirim ${result.sent} email reminder untuk ${periodLabel}!` + (result.error ? ` (Sebagian gagal: ${result.error})` : ""))
         router.refresh()
       } catch (e: any) {
         showToast("❌ " + (e.message || String(e)))
@@ -150,21 +165,39 @@ export default function InvoicesClient({ initialInvoices }: { initialInvoices: R
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
             </svg>
-            Kirim Reminder
+            Kirim Reminder ({selectedPeriodId === "all" ? "Semua Periode" : "Periode Terpilih"})
           </button>
         </div>
       </div>
 
-      {/* Filter tabs */}
-      <div className="flex gap-1 p-1 bg-muted rounded-xl w-fit">
-        {(["all", "unpaid", "overdue", "paid"] as const).map((f) => (
-          <button key={f} onClick={() => setFilter(f)}
-            className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-              filter === f ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-            }`}>
-            {{ all: "Semua", unpaid: "Belum Bayar", overdue: "Terlambat", paid: "Lunas" }[f]}
-          </button>
-        ))}
+      {/* Filter tabs & Period selector */}
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-muted/40 p-2 rounded-2xl border border-border">
+        <div className="flex gap-1 p-1 bg-muted rounded-xl w-fit">
+          {(["all", "unpaid", "overdue", "paid"] as const).map((f) => (
+            <button key={f} onClick={() => setFilter(f)}
+              className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                filter === f ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}>
+              {{ all: "Semua", unpaid: "Belum Bayar", overdue: "Terlambat", paid: "Lunas" }[f]}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 px-2">
+          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Filter Periode & Reminder:</label>
+          <select
+            value={selectedPeriodId}
+            onChange={(e) => setSelectedPeriodId(e.target.value)}
+            className="border border-input rounded-xl px-3 py-1.5 text-sm bg-card text-foreground font-bold focus:outline-none focus:ring-2 focus:ring-ring transition-all shadow-sm"
+          >
+            <option value="all">📅 Semua Periode (Gabungan)</option>
+            {availablePeriods.map((p) => (
+              <option key={p.id} value={p.id}>
+                📅 {MONTHS_ID[p.month - 1]} {p.year}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Table */}

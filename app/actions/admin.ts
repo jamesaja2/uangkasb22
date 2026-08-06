@@ -283,9 +283,12 @@ export async function applyPenalties() {
   return result
 }
 
-export async function sendReminderEmails(invoiceId?: string) {
+export async function sendReminderEmails(options?: string | { invoiceId?: string; billingPeriodId?: string }) {
   await requireAdmin()
   const cfg = await getSettings()
+
+  const invoiceId = typeof options === "string" ? options : options?.invoiceId
+  const billingPeriodId = typeof options === "object" ? options?.billingPeriodId : undefined
 
   let targetInvoices: any[]
   if (invoiceId) {
@@ -295,8 +298,14 @@ export async function sendReminderEmails(invoiceId?: string) {
       .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
       .where(eq(invoices.id, invoiceId))
     targetInvoices = rows
+  } else if (billingPeriodId && billingPeriodId !== "all") {
+    targetInvoices = await db
+      .select({ invoice: invoices, period: billingPeriods })
+      .from(invoices)
+      .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
+      .where(and(ne(invoices.status, "paid"), eq(invoices.billingPeriodId, billingPeriodId)))
   } else {
-    // Send to all unpaid/overdue (status non-paid)
+    // Send to all unpaid/overdue (status non-paid) across all periods
     targetInvoices = await db
       .select({ invoice: invoices, period: billingPeriods })
       .from(invoices)
@@ -305,7 +314,7 @@ export async function sendReminderEmails(invoiceId?: string) {
   }
 
   if (targetInvoices.length === 0) {
-    throw new Error("Tidak ada tagihan belum dibayar/terlambat saat ini.")
+    throw new Error("Tidak ada tagihan belum dibayar/terlambat pada periode yang dipilih.")
   }
 
   let sent = 0
