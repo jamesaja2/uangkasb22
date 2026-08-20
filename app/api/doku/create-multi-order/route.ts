@@ -51,9 +51,9 @@ export async function POST(req: NextRequest) {
     }
   })
 
-  // Calculate combined MDR for the total
-  const mdrAmount = Math.ceil(totalBaseAndPenalty * (mdrPct / 100))
-  const totalWithMdr = totalBaseAndPenalty + mdrAmount
+  // Calculate gross amount so merchant gets exactly totalBaseAndPenalty after MDR deduction
+  const totalWithMdr = Math.ceil(totalBaseAndPenalty / (1 - (mdrPct / 100)))
+  const mdrAmount = totalWithMdr - totalBaseAndPenalty
 
   const orderId = `MULTI-${randomUUID().substring(0, 8).toUpperCase()}-${Date.now()}`
 
@@ -98,8 +98,8 @@ export async function POST(req: NextRequest) {
     // Calculate individual MDR to store in db correctly:
     for (const row of rows) {
       const rowBaseTotal = row.invoice.baseAmount + row.invoice.penaltyAmount
-      const rowMdr = Math.ceil(rowBaseTotal * (mdrPct / 100))
-      const rowTotal = rowBaseTotal + rowMdr
+      const rowTotal = Math.ceil(rowBaseTotal / (1 - (mdrPct / 100)))
+      const rowMdr = rowTotal - rowBaseTotal
 
       await db.update(invoices).set({
         dokuOrderId: orderId,

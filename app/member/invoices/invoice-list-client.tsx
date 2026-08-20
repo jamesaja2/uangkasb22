@@ -12,7 +12,7 @@ interface InvoiceRow {
   period: any
 }
 
-export function InvoiceListClient({ rows }: { rows: InvoiceRow[] }) {
+export function InvoiceListClient({ rows, mdrPct = 0.7 }: { rows: InvoiceRow[], mdrPct?: number }) {
   const [selectedInvoices, setSelectedInvoices] = useState<string[]>([])
   const [isPaying, setIsPaying] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -28,7 +28,11 @@ export function InvoiceListClient({ rows }: { rows: InvoiceRow[] }) {
   }
 
   const selectedRows = rows.filter(r => selectedInvoices.includes(r.invoice.id))
-  const totalAmountToPay = selectedRows.reduce((sum, r) => sum + r.invoice.totalAmount + r.invoice.mdrAmount, 0)
+  const totalAmountToPay = selectedRows.reduce((sum, r) => {
+    const base = r.invoice.baseAmount + r.invoice.penaltyAmount
+    const gross = Math.ceil(base / (1 - (mdrPct / 100)))
+    return sum + gross
+  }, 0)
 
   const handlePaySelected = async () => {
     if (selectedInvoices.length === 0) return
@@ -108,7 +112,7 @@ export function InvoiceListClient({ rows }: { rows: InvoiceRow[] }) {
                       </p>
                     </div>
                     <div className="text-right flex-shrink-0">
-                      <p className="text-sm font-bold text-foreground">{formatRupiah(invoice.totalAmount)}</p>
+                      <p className="text-sm font-bold text-foreground">{formatRupiah(invoice.baseAmount + invoice.penaltyAmount)}</p>
                       {invoice.penaltyAmount > 0 && (
                         <p className="text-xs text-red-500">+denda {formatRupiah(invoice.penaltyAmount)}</p>
                       )}

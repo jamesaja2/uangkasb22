@@ -40,8 +40,10 @@ export async function POST(req: NextRequest) {
   const cfg = await db.select().from(settings).limit(1)
   const mdrPct = Number(cfg[0]?.mdrPercent ?? 0.7)
   const baseTotal = row.invoice.baseAmount + row.invoice.penaltyAmount
-  const mdrAmount = Math.ceil(baseTotal * (mdrPct / 100))
-  const totalWithMdr = baseTotal + mdrAmount
+  
+  // Hitung jumlah kotor (gross) agar setelah dipotong MDR, nilainya persis sama dengan baseTotal
+  const totalWithMdr = Math.ceil(baseTotal / (1 - (mdrPct / 100)))
+  const mdrAmount = totalWithMdr - baseTotal
 
   const MONTHS_ID = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
   const periodStr = row.period

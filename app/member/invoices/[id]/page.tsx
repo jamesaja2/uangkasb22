@@ -7,10 +7,16 @@ import { notFound } from "next/navigation"
 import Link from "next/link"
 import { PayButton } from "./pay-button"
 
+import { db } from "@/lib/db"
+import { settings } from "@/lib/db/schema"
+
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: invoiceId } = await params
   const row = await getMyInvoice(invoiceId)
   if (!row) notFound()
+
+  const cfg = await db.select().from(settings).limit(1)
+  const mdrPct = Number(cfg[0]?.mdrPercent ?? 0.7)
 
   const { invoice, period } = row
   const isPaid = invoice.status === "paid"
@@ -68,19 +74,21 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
             {!isPaid && (
               <>
                 <span className="text-muted-foreground text-xs">
-                  MDR QRIS (0.7%)
+                  Biaya Layanan (MDR)
                   <br />
                   <span className="text-muted-foreground/60">Dibebankan ke pelanggan</span>
                 </span>
-                <span className="text-right font-semibold text-foreground">{formatRupiah(invoice.mdrAmount)}</span>
+                <span className="text-right font-semibold text-foreground">
+                  {formatRupiah(Math.ceil((invoice.baseAmount + invoice.penaltyAmount) / (1 - (mdrPct / 100))) - (invoice.baseAmount + invoice.penaltyAmount))}
+                </span>
               </>
             )}
 
             <div className="col-span-2 border-t border-border my-1" />
 
-            <span className="font-bold text-foreground">Total Bayar</span>
+            <span className="font-bold text-foreground">Total Bayar (QRIS)</span>
             <span className="text-right font-heading font-bold text-xl text-foreground">
-              {formatRupiah(isPaid ? invoice.baseAmount + invoice.penaltyAmount : invoice.totalAmount + invoice.mdrAmount)}
+              {formatRupiah(isPaid ? invoice.baseAmount + invoice.penaltyAmount : Math.ceil((invoice.baseAmount + invoice.penaltyAmount) / (1 - (mdrPct / 100))))}
             </span>
           </div>
 
@@ -122,8 +130,8 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       {/* MDR note */}
       {!isPaid && (
         <p className="text-xs text-muted-foreground text-center">
-          MDR 0.7% dibebankan kepada pelanggan untuk pembayaran via QRIS.
-          <br />Pembayaran tunai tidak dikenakan MDR.
+          Biaya Layanan (MDR) dibebankan kepada pelanggan untuk pembayaran via QRIS.
+          <br />Pembayaran tunai tidak dikenakan biaya tambahan.
         </p>
       )}
     </div>
