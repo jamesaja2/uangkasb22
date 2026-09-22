@@ -20,6 +20,7 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
   const [category, setCategory] = useState("Konsumsi")
   const [amount, setAmount] = useState("")
   const [date, setDate] = useState(() => new Date().toISOString().split("T")[0])
+  const [wallet, setWallet] = useState<"cash" | "qris">("cash")
   const [description, setDescription] = useState("")
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
@@ -48,6 +49,7 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
       category,
       amount: Number(amount),
       date: new Date(date) as any,
+      wallet,
       description: description || null,
       createdBy: "Admin",
       createdAt: new Date() as any,
@@ -58,6 +60,7 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
     setTitle("")
     setAmount("")
     setDescription("")
+    setWallet("cash")
     showToast("⚡ Pengeluaran berhasil dicatat!")
 
     startTransition(async () => {
@@ -67,6 +70,7 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
           category: tempExp.category,
           amount: tempExp.amount,
           date,
+          wallet,
           description: tempExp.description || undefined,
         })
         router.refresh()
@@ -219,6 +223,36 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
 
               <div>
                 <label className="block text-xs font-semibold text-foreground uppercase tracking-wide mb-1.5">
+                  Sumber Dompet Kas
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setWallet("cash")}
+                    className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                      wallet === "cash"
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-800 ring-2 ring-emerald-200"
+                        : "border-border text-muted-foreground hover:bg-muted/50"
+                    }`}
+                  >
+                    💵 Kas Tunai (Cash)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWallet("qris")}
+                    className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                      wallet === "qris"
+                        ? "bg-blue-50 border-blue-300 text-blue-800 ring-2 ring-blue-200"
+                        : "border-border text-muted-foreground hover:bg-muted/50"
+                    }`}
+                  >
+                    💳 Rekening / QRIS
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-foreground uppercase tracking-wide mb-1.5">
                   Keterangan / Catatan Tambahan (Opsional)
                 </label>
                 <textarea
@@ -260,6 +294,7 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
                 <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Tanggal</th>
                 <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Keperluan / Judul</th>
                 <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Kategori</th>
+                <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Dompet</th>
                 <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nominal</th>
                 <th className="text-left px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Dicatat Oleh</th>
                 <th className="text-right px-6 py-3.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Aksi</th>
@@ -268,7 +303,7 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
             <tbody className="divide-y divide-border">
               {expenses.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground text-sm">
+                  <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground text-sm">
                     Belum ada riwayat pengeluaran kas yang tercatat.
                   </td>
                 </tr>
@@ -285,6 +320,17 @@ export default function ExpensesClient({ initialExpenses }: { initialExpenses: E
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
                       {exp.category}
+                    </span>
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border ${
+                        (exp.wallet || "cash") === "qris"
+                          ? "bg-blue-50 text-blue-700 border-blue-200"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      }`}
+                    >
+                      {(exp.wallet || "cash") === "qris" ? "QRIS" : "Tunai"}
                     </span>
                   </td>
                   <td className="px-6 py-4 font-bold text-amber-600 whitespace-nowrap">

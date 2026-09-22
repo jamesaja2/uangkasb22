@@ -120,6 +120,7 @@ export const expenses = pgTable("expenses", {
   category: text("category").notNull(),
   amount: integer("amount").notNull(),
   date: timestamp("date").notNull(),
+  wallet: text("wallet").notNull().default("cash"), // cash | qris
   description: text("description"),
   createdBy: text("createdBy").notNull(),
   createdAt: timestamp("createdAt").notNull().defaultNow(),
@@ -132,10 +133,36 @@ export const otherIncomes = pgTable("other_incomes", {
   category: text("category").notNull(),
   amount: integer("amount").notNull(),
   date: timestamp("date").notNull(),
+  wallet: text("wallet").notNull().default("cash"), // cash | qris
   description: text("description"),
   createdBy: text("createdBy").notNull(),
   createdAt: timestamp("createdAt").notNull().defaultNow(),
   updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+})
+
+export const walletTransfers = pgTable("wallet_transfers", {
+  id: text("id").primaryKey(),
+  fromWallet: text("fromWallet").notNull(), // cash | qris
+  toWallet: text("toWallet").notNull(), // cash | qris
+  amount: integer("amount").notNull(),
+  date: timestamp("date").notNull(),
+  notes: text("notes"),
+  transferredBy: text("transferredBy").notNull(),
+  createdAt: timestamp("createdAt").notNull().defaultNow(),
+})
+
+export const webhookLogs = pgTable("webhook_logs", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull().default("doku"),
+  event: text("event"),
+  orderId: text("orderId"),
+  status: text("status").notNull(), // SUCCESS | FAILED | PENDING
+  payload: text("payload"),
+  headers: text("headers"),
+  responseStatus: integer("responseStatus"),
+  errorMessage: text("errorMessage"),
+  ipAddress: text("ipAddress"),
+  createdAt: timestamp("createdAt").notNull().defaultNow(),
 })
 
 export type Member = typeof members.$inferSelect
@@ -148,4 +175,9 @@ export type Expense = typeof expenses.$inferSelect
 export type NewExpense = typeof expenses.$inferInsert
 export type OtherIncome = typeof otherIncomes.$inferSelect
 export type NewOtherIncome = typeof otherIncomes.$inferInsert
+export type WalletTransfer = typeof walletTransfers.$inferSelect
+export type NewWalletTransfer = typeof walletTransfers.$inferInsert
+export type WebhookLog = typeof webhookLogs.$inferSelect
+export type NewWebhookLog = typeof webhookLogs.$inferInsert
+
 

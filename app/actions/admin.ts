@@ -1,59 +1,25 @@
 "use server"
 
 import { db, pool } from "@/lib/db"
-import { members, settings, billingPeriods, invoices, paymentLogs, expenses, otherIncomes } from "@/lib/db/schema"
+import { 
+  members, settings, billingPeriods, invoices, paymentLogs, expenses, otherIncomes, 
+  walletTransfers, webhookLogs 
+} from "@/lib/db/schema"
 import { eq, and, desc, ne } from "drizzle-orm"
 import { checkAndApplyPenalties } from "@/lib/penalty"
-
-let isExpensesTableChecked = false
-async function ensureExpensesTable() {
-  if (isExpensesTableChecked) return
-  try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS expenses (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        category TEXT NOT NULL,
-        amount INTEGER NOT NULL,
-        date TIMESTAMP NOT NULL,
-        description TEXT,
-        "createdBy" TEXT NOT NULL,
-        "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
-        "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW()
-      );
-    `)
-    isExpensesTableChecked = true
-  } catch (e) {
-    console.error("[v0] Failed ensuring expenses table:", e)
-  }
-}
-let isOtherIncomesTableChecked = false
-async function ensureOtherIncomesTable() {
-  if (isOtherIncomesTableChecked) return
-  try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS other_incomes (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        category TEXT NOT NULL,
-        amount INTEGER NOT NULL,
-        date TIMESTAMP NOT NULL,
-        description TEXT,
-        "createdBy" TEXT NOT NULL,
-        "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
-        "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW()
-      );
-    `)
-    isOtherIncomesTableChecked = true
-  } catch (e) {
-    console.error("[v0] Failed ensuring other_incomes table:", e)
-  }
-}
+import { ensureDbInitialized } from "@/lib/db/init"
 import { requireAdmin } from "./auth"
 import { revalidatePath } from "next/cache"
 import { randomUUID } from "crypto"
 import { addDays, setDate, startOfMonth } from "date-fns"
 import { sendInvoiceEmail, sendPaymentSuccessEmail } from "@/lib/email"
+
+async function ensureExpensesTable() {
+  await ensureDbInitialized()
+}
+async function ensureOtherIncomesTable() {
+  await ensureDbInitialized()
+}
 
 // ─── Members ──────────────────────────────────────────────────────────────────
 
@@ -404,6 +370,7 @@ export async function addExpense(data: {
   category: string
   amount: number
   date: string
+  wallet?: "cash" | "qris"
   description?: string
 }) {
   const { session } = await requireAdmin()
@@ -417,12 +384,14 @@ export async function addExpense(data: {
       category: data.category,
       amount: Number(data.amount),
       date: new Date(data.date),
+      wallet: data.wallet || "cash",
       description: data.description,
       createdBy: session.user.email,
     })
     .returning()
 
   revalidatePath("/admin/expenses")
+  revalidatePath("/admin/wallets")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
   return exp
@@ -433,6 +402,7 @@ export async function deleteExpense(id: string) {
   await ensureExpensesTable()
   await db.delete(expenses).where(eq(expenses.id, id))
   revalidatePath("/admin/expenses")
+  revalidatePath("/admin/wallets")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
 }
@@ -450,6 +420,7 @@ export async function addOtherIncome(data: {
   category: string
   amount: number
   date: string
+  wallet?: "cash" | "qris"
   description?: string
 }) {
   const { session } = await requireAdmin()
@@ -463,12 +434,14 @@ export async function addOtherIncome(data: {
       category: data.category,
       amount: Number(data.amount),
       date: new Date(data.date),
+      wallet: data.wallet || "cash",
       description: data.description,
       createdBy: session.user.email,
     })
     .returning()
 
   revalidatePath("/admin/incomes")
+  revalidatePath("/admin/wallets")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
   return inc
@@ -479,6 +452,207 @@ export async function deleteOtherIncome(id: string) {
   await ensureOtherIncomesTable()
   await db.delete(otherIncomes).where(eq(otherIncomes.id, id))
   revalidatePath("/admin/incomes")
+  revalidatePath("/admin/wallets")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
 }
+
+// ─── Wallets & Transfers (Dompet QRIS & Cash) ─────────────────────────────────
+
+export async function getWalletsSummary() {
+  await requireAdmin()
+  await ensureDbInitialized()
+
+  const allInvoices = await db.select().from(invoices)
+  const allExpenses = await db.select().from(expenses)
+  const allOtherIncomes = await db.select().from(otherIncomes)
+  const allTransfers = await db.select().from(walletTransfers).orderBy(desc(walletTransfers.date), desc(walletTransfers.createdAt))
+
+  const paidInvoices = allInvoices.filter((i) => i.status === "paid")
+
+  // QRIS Inflows & Outflows
+  const qrisInvoicesIncome = paidInvoices
+    .filter((i) => i.paymentMethod === "qris")
+    .reduce((sum, i) => sum + i.baseAmount + i.penaltyAmount, 0)
+
+  const qrisOtherIncome = allOtherIncomes
+    .filter((i) => (i.wallet || "cash") === "qris")
+    .reduce((sum, i) => sum + i.amount, 0)
+
+  const qrisExpenses = allExpenses
+    .filter((e) => (e.wallet || "cash") === "qris")
+    .reduce((sum, e) => sum + e.amount, 0)
+
+  // Cash Inflows & Outflows
+  const cashInvoicesIncome = paidInvoices
+    .filter((i) => (i.paymentMethod || "cash") === "cash")
+    .reduce((sum, i) => sum + i.baseAmount + i.penaltyAmount, 0)
+
+  const cashOtherIncome = allOtherIncomes
+    .filter((i) => (i.wallet || "cash") === "cash")
+    .reduce((sum, i) => sum + i.amount, 0)
+
+  const cashExpenses = allExpenses
+    .filter((e) => (e.wallet || "cash") === "cash")
+    .reduce((sum, e) => sum + e.amount, 0)
+
+  // Transfers
+  const transferQrisToCash = allTransfers
+    .filter((t) => t.fromWallet === "qris" && t.toWallet === "cash")
+    .reduce((sum, t) => sum + t.amount, 0)
+
+  const transferCashToQris = allTransfers
+    .filter((t) => t.fromWallet === "cash" && t.toWallet === "qris")
+    .reduce((sum, t) => sum + t.amount, 0)
+
+  // Net Balances
+  const qrisBalance = (qrisInvoicesIncome + qrisOtherIncome - qrisExpenses) - transferQrisToCash + transferCashToQris
+  const cashBalance = (cashInvoicesIncome + cashOtherIncome - cashExpenses) - transferCashToQris + transferQrisToCash
+  const totalBalance = qrisBalance + cashBalance
+
+  return {
+    qris: {
+      balance: qrisBalance,
+      invoiceIncome: qrisInvoicesIncome,
+      otherIncome: qrisOtherIncome,
+      totalIncome: qrisInvoicesIncome + qrisOtherIncome,
+      expenses: qrisExpenses,
+      transfersOut: transferQrisToCash,
+      transfersIn: transferCashToQris,
+    },
+    cash: {
+      balance: cashBalance,
+      invoiceIncome: cashInvoicesIncome,
+      otherIncome: cashOtherIncome,
+      totalIncome: cashInvoicesIncome + cashOtherIncome,
+      expenses: cashExpenses,
+      transfersOut: transferCashToQris,
+      transfersIn: transferQrisToCash,
+    },
+    totalBalance,
+    transfers: allTransfers,
+  }
+}
+
+export async function createWalletTransfer(data: {
+  fromWallet: "cash" | "qris"
+  toWallet: "cash" | "qris"
+  amount: number
+  date: string
+  notes?: string
+}) {
+  const { session } = await requireAdmin()
+  await ensureDbInitialized()
+
+  if (data.fromWallet === data.toWallet) {
+    throw new Error("Dompet asal dan tujuan tidak boleh sama")
+  }
+
+  const amount = Number(data.amount)
+  if (isNaN(amount) || amount <= 0) {
+    throw new Error("Nominal transfer harus lebih besar dari 0")
+  }
+
+  // Validate balance
+  const summary = await getWalletsSummary()
+  const sourceBalance = data.fromWallet === "qris" ? summary.qris.balance : summary.cash.balance
+  if (sourceBalance < amount) {
+    const walletName = data.fromWallet === "qris" ? "QRIS" : "Tunai (Cash)"
+    throw new Error(`Saldo dompet ${walletName} tidak mencukupi (Tersedia: Rp ${sourceBalance.toLocaleString("id-ID")})`)
+  }
+
+  const [transfer] = await db
+    .insert(walletTransfers)
+    .values({
+      id: randomUUID(),
+      fromWallet: data.fromWallet,
+      toWallet: data.toWallet,
+      amount,
+      date: new Date(data.date),
+      notes: data.notes || null,
+      transferredBy: session.user.email,
+    })
+    .returning()
+
+  revalidatePath("/admin/wallets")
+  revalidatePath("/admin")
+  revalidatePath("/member/kas")
+  revalidatePath("/", "layout")
+  return transfer
+}
+
+export async function getWalletTransfers() {
+  await requireAdmin()
+  await ensureDbInitialized()
+  return db.select().from(walletTransfers).orderBy(desc(walletTransfers.date), desc(walletTransfers.createdAt))
+}
+
+// ─── Webhook Logs ─────────────────────────────────────────────────────────────
+
+export async function getWebhookLogs(limit = 100) {
+  await requireAdmin()
+  await ensureDbInitialized()
+  return db
+    .select()
+    .from(webhookLogs)
+    .orderBy(desc(webhookLogs.createdAt))
+    .limit(limit)
+}
+
+// ─── Member Detail With Invoices ──────────────────────────────────────────────
+
+export async function getMemberDetailWithInvoices(memberId: string) {
+  await requireAdmin()
+  await ensureDbInitialized()
+
+  const [member] = await db
+    .select()
+    .from(members)
+    .where(eq(members.id, memberId))
+    .limit(1)
+
+  if (!member) return null
+
+  // Ensure penalties are up-to-date for this member
+  await checkAndApplyPenalties(member.email)
+
+  const rows = await db
+    .select({
+      invoice: invoices,
+      period: billingPeriods,
+    })
+    .from(invoices)
+    .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
+    .where(eq(invoices.memberEmail, member.email))
+    .orderBy(desc(billingPeriods.year), desc(billingPeriods.month))
+
+  const totalInvoices = rows.length
+  const paidCount = rows.filter((r) => r.invoice.status === "paid").length
+  const unpaidCount = rows.filter((r) => r.invoice.status === "unpaid").length
+  const overdueCount = rows.filter((r) => r.invoice.status === "overdue").length
+
+  const totalPaidAmount = rows
+    .filter((r) => r.invoice.status === "paid")
+    .reduce((sum, r) => sum + r.invoice.baseAmount + r.invoice.penaltyAmount, 0)
+
+  const totalUnpaidAmount = rows
+    .filter((r) => r.invoice.status !== "paid")
+    .reduce((sum, r) => sum + r.invoice.baseAmount + r.invoice.penaltyAmount, 0)
+
+  const totalPenalties = rows.reduce((sum, r) => sum + r.invoice.penaltyAmount, 0)
+
+  return {
+    member,
+    invoices: rows,
+    stats: {
+      totalInvoices,
+      paidCount,
+      unpaidCount,
+      overdueCount,
+      totalPaidAmount,
+      totalUnpaidAmount,
+      totalPenalties,
+    },
+  }
+}
+

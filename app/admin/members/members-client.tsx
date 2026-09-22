@@ -3,6 +3,7 @@
 import { useState, useTransition, useEffect } from "react"
 import { addMember, updateMember, removeMember } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import type { Member } from "@/lib/db/schema"
 import { format } from "date-fns"
 
@@ -168,7 +169,12 @@ export default function MembersClient({ initialMembers }: Props) {
               {members.map((m) => (
                 <tr key={m.id} className={`hover:bg-muted/30 transition-colors ${!m.isActive ? "opacity-50" : ""}`}>
                   <td className="px-6 py-3">
-                    <p className="font-medium text-foreground">{m.name || "-"}</p>
+                    <Link
+                      href={`/admin/members/${m.id}`}
+                      className="font-medium text-foreground hover:text-primary transition-colors hover:underline block"
+                    >
+                      {m.name || "-"}
+                    </Link>
                     <p className="text-xs text-muted-foreground">{m.email}</p>
                   </td>
                   <td className="px-6 py-3 text-muted-foreground hidden md:table-cell">{m.phone || "-"}</td>
@@ -190,11 +196,17 @@ export default function MembersClient({ initialMembers }: Props) {
                     {m.createdAt ? format(new Date(m.createdAt), "d MMM yyyy") : "-"}
                   </td>
                   <td className="px-6 py-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <Link
+                        href={`/admin/members/${m.id}`}
+                        className="text-xs font-semibold text-primary hover:underline bg-primary/5 hover:bg-primary/10 px-2.5 py-1 rounded-lg border border-primary/20 transition-colors inline-block"
+                      >
+                        Detail & Tagihan
+                      </Link>
                       <button
                         onClick={() => toggleAdmin(m)}
                         disabled={isPending}
-                        className="text-xs text-primary hover:underline font-medium disabled:opacity-50"
+                        className="text-xs text-muted-foreground hover:text-foreground font-medium disabled:opacity-50"
                       >
                         {m.isAdmin ? "Cabut Admin" : "Jadikan Admin"}
                       </button>

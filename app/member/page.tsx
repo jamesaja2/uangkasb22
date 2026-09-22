@@ -34,7 +34,9 @@ export default async function MemberDashboardPage() {
         <div>
           <span className="text-xs font-bold tracking-widest uppercase text-emerald-200">Saldo Kas Bersih Saat Ini</span>
           <p className="font-heading text-2xl font-extrabold mt-1">{formatRupiah(finData.saldoKas)}</p>
-          <p className="text-xs text-emerald-100/90 mt-0.5">Total Pemasukan ({formatRupiah(finData.totalPemasukan)}) — Pengeluaran ({formatRupiah(finData.totalPengeluaran)})</p>
+          <p className="text-xs text-emerald-100/90 mt-0.5">
+            Dompet QRIS: <span className="font-bold text-white">{formatRupiah(finData.qrisBalance ?? 0)}</span> • Kas Tunai: <span className="font-bold text-white">{formatRupiah(finData.cashBalance ?? 0)}</span>
+          </p>
         </div>
         <Link
           href="/member/kas"
