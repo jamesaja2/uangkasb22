@@ -467,6 +467,11 @@ export async function getWalletsSummary() {
   const allExpenses = await db.select().from(expenses)
   const allOtherIncomes = await db.select().from(otherIncomes)
   const allTransfers = await db.select().from(walletTransfers).orderBy(desc(walletTransfers.date), desc(walletTransfers.createdAt))
+  const allMembers = await db.select().from(members)
+  const allPeriods = await db.select().from(billingPeriods)
+
+  const memberMap = new Map(allMembers.map(m => [m.email.toLowerCase(), m.name || m.email]))
+  const periodMap = new Map(allPeriods.map(p => [p.id, `${p.month}/${p.year}`]))
 
   const paidInvoices = allInvoices.filter((i) => i.status === "paid")
 
@@ -510,6 +515,100 @@ export async function getWalletsSummary() {
   const cashBalance = (cashInvoicesIncome + cashOtherIncome - cashExpenses) - transferCashToQris + transferQrisToCash
   const totalBalance = qrisBalance + cashBalance
 
+  // Assemble Detailed Ledger
+  const ledger: {
+    id: string
+    date: Date | string
+    wallet: "cash" | "qris"
+    category: string
+    title: string
+    description?: string | null
+    type: "IN" | "OUT"
+    amount: number
+    sourceType: "invoice" | "other_income" | "expense" | "transfer"
+    person?: string | null
+  }[] = []
+
+  // 1. Tagihan Siswa
+  for (const inv of paidInvoices) {
+    const student = memberMap.get(inv.memberEmail.toLowerCase()) || inv.memberEmail
+    const periodStr = periodMap.get(inv.billingPeriodId) || ""
+    ledger.push({
+      id: `inv-${inv.id}`,
+      date: inv.paidAt || inv.createdAt,
+      wallet: inv.paymentMethod === "qris" ? "qris" : "cash",
+      category: "Iuran Siswa",
+      title: `Iuran Bulan ${periodStr}`,
+      description: `Siswa: ${student}${inv.penaltyAmount > 0 ? ` (Denda: Rp ${inv.penaltyAmount.toLocaleString('id-ID')})` : ''}`,
+      type: "IN",
+      amount: inv.baseAmount + inv.penaltyAmount,
+      sourceType: "invoice",
+      person: student,
+    })
+  }
+
+  // 2. Pemasukan Lain
+  for (const inc of allOtherIncomes) {
+    ledger.push({
+      id: `inc-${inc.id}`,
+      date: inc.date,
+      wallet: (inc.wallet || "cash") as "cash" | "qris",
+      category: inc.category || "Pemasukan Lain",
+      title: inc.title,
+      description: inc.description || "Pemasukan non-iuran",
+      type: "IN",
+      amount: inc.amount,
+      sourceType: "other_income",
+      person: inc.createdBy,
+    })
+  }
+
+  // 3. Pengeluaran
+  for (const exp of allExpenses) {
+    ledger.push({
+      id: `exp-${exp.id}`,
+      date: exp.date,
+      wallet: (exp.wallet || "cash") as "cash" | "qris",
+      category: exp.category || "Pengeluaran",
+      title: exp.title,
+      description: exp.description || "Pengeluaran kas",
+      type: "OUT",
+      amount: exp.amount,
+      sourceType: "expense",
+      person: exp.createdBy,
+    })
+  }
+
+  // 4. Mutasi Transfer
+  for (const t of allTransfers) {
+    ledger.push({
+      id: `tr-out-${t.id}`,
+      date: t.date,
+      wallet: t.fromWallet as "cash" | "qris",
+      category: "Mutasi Transfer",
+      title: `Transfer Keluar ke ${t.toWallet === "qris" ? "QRIS" : "Kas Tunai"}`,
+      description: t.notes || `Dipindahkan oleh ${t.transferredBy}`,
+      type: "OUT",
+      amount: t.amount,
+      sourceType: "transfer",
+      person: t.transferredBy,
+    })
+    ledger.push({
+      id: `tr-in-${t.id}`,
+      date: t.date,
+      wallet: t.toWallet as "cash" | "qris",
+      category: "Mutasi Transfer",
+      title: `Transfer Masuk dari ${t.fromWallet === "qris" ? "QRIS" : "Kas Tunai"}`,
+      description: t.notes || `Dipindahkan oleh ${t.transferredBy}`,
+      type: "IN",
+      amount: t.amount,
+      sourceType: "transfer",
+      person: t.transferredBy,
+    })
+  }
+
+  ledger.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+
   return {
     qris: {
       balance: qrisBalance,
@@ -531,6 +630,7 @@ export async function getWalletsSummary() {
     },
     totalBalance,
     transfers: allTransfers,
+    ledger,
   }
 }
 

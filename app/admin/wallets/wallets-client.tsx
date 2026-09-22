@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition, useEffect } from "react"
+import { useState, useTransition, useEffect, useMemo } from "react"
 import { createWalletTransfer } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import { format } from "date-fns"
@@ -9,6 +9,19 @@ import type { WalletTransfer } from "@/lib/db/schema"
 
 function formatRupiah(n: number) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
+}
+
+export interface LedgerItem {
+  id: string
+  date: Date | string
+  wallet: "cash" | "qris"
+  category: string
+  title: string
+  description?: string | null
+  type: "IN" | "OUT"
+  amount: number
+  sourceType: "invoice" | "other_income" | "expense" | "transfer"
+  person?: string | null
 }
 
 interface WalletsSummary {
@@ -32,6 +45,7 @@ interface WalletsSummary {
   }
   totalBalance: number
   transfers: WalletTransfer[]
+  ledger?: LedgerItem[]
 }
 
 export default function WalletsClient({ initialSummary }: { initialSummary: WalletsSummary }) {
@@ -44,6 +58,12 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
   const [notes, setNotes] = useState("")
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null)
+  
+  // Ledger view states
+  const [activeTab, setActiveTab] = useState<"all" | "cash" | "qris" | "transfers">("all")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [categoryFilter, setCategoryFilter] = useState("all")
+
   const router = useRouter()
 
   useEffect(() => {
@@ -53,11 +73,6 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
   function showToast(message: string, type: "success" | "error" = "success") {
     setToast({ message, type })
     setTimeout(() => setToast(null), 4000)
-  }
-
-  function handleSwapDirection() {
-    setFromWallet((prev) => (prev === "qris" ? "cash" : "qris"))
-    setToWallet((prev) => (prev === "qris" ? "cash" : "qris"))
   }
 
   async function handleTransferSubmit(e: React.FormEvent) {
@@ -94,6 +109,99 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
     })
   }
 
+  const allLedger = summary.ledger || []
+
+  // Filtered transactions
+  const filteredLedger = useMemo(() => {
+    return allLedger.filter((item) => {
+      // Tab filter
+      if (activeTab === "cash" && item.wallet !== "cash") return false
+      if (activeTab === "qris" && item.wallet !== "qris") return false
+      if (activeTab === "transfers" && item.sourceType !== "transfer") return false
+
+      // Category filter
+      if (categoryFilter !== "all" && item.category !== categoryFilter) return false
+
+      // Search query
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase()
+        const matchTitle = item.title.toLowerCase().includes(q)
+        const matchDesc = (item.description || "").toLowerCase().includes(q)
+        const matchPerson = (item.person || "").toLowerCase().includes(q)
+        const matchCategory = item.category.toLowerCase().includes(q)
+        if (!matchTitle && !matchDesc && !matchPerson && !matchCategory) return false
+      }
+
+      return true
+    })
+  }, [allLedger, activeTab, categoryFilter, searchQuery])
+
+  // Categories list for filter dropdown
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>()
+    allLedger.forEach((item) => set.add(item.category))
+    return Array.from(set)
+  }, [allLedger])
+
+  // Download Excel (.CSV format with UTF-8 BOM)
+  function handleDownloadExcel() {
+    const itemsToExport = filteredLedger
+
+    let csvContent = "\uFEFF" // UTF-8 BOM so Excel opens it with proper encoding
+
+    // Metadata header
+    const tabName =
+      activeTab === "cash"
+        ? "DOMPET KAS TUNAI"
+        : activeTab === "qris"
+        ? "DOMPET QRIS DIGITAL"
+        : activeTab === "transfers"
+        ? "MUTASI TRANSFER"
+        : "SEMUA DOMPET (GABUNGAN)"
+
+    csvContent += `LAPORAN BUKU KAS & MUTASI DOMPET - ${tabName}\n`
+    csvContent += `Tanggal Cetak: "${format(new Date(), "d MMMM yyyy, HH:mm", { locale: localeId })} WIB"\n`
+    csvContent += `Saldo QRIS: "${formatRupiah(summary.qris.balance)}"\n`
+    csvContent += `Saldo Kas Tunai: "${formatRupiah(summary.cash.balance)}"\n`
+    csvContent += `Total Kas Bersih: "${formatRupiah(summary.totalBalance)}"\n\n`
+
+    // Table Header
+    csvContent += "No,Tanggal,Waktu,Dompet,Kategori,Keterangan / Transaksi,Pihak / Siswa / PIC,Tipe Arus,Uang Masuk (Debet),Uang Keluar (Kredit)\n"
+
+    // Table Rows
+    itemsToExport.forEach((item, index) => {
+      const d = new Date(item.date)
+      const tglStr = format(d, "yyyy-MM-dd")
+      const jamStr = format(d, "HH:mm")
+      const dompetStr = item.wallet === "qris" ? "QRIS / Bank" : "Kas Tunai"
+      const kategoriStr = `"${(item.category || "").replace(/"/g, '""')}"`
+      const titleStr = `"${(item.title || "").replace(/"/g, '""')}"`
+      const personStr = `"${(item.person || "-").replace(/"/g, '""')}"`
+      const tipeStr = item.type === "IN" ? "Masuk" : "Keluar"
+      const masukVal = item.type === "IN" ? item.amount : 0
+      const keluarVal = item.type === "OUT" ? item.amount : 0
+
+      csvContent += `${index + 1},${tglStr},${jamStr},${dompetStr},${kategoriStr},${titleStr},${personStr},${tipeStr},${masukVal},${keluarVal}\n`
+    })
+
+    // Total Row
+    const totalIn = itemsToExport.filter(i => i.type === "IN").reduce((s, i) => s + i.amount, 0)
+    const totalOut = itemsToExport.filter(i => i.type === "OUT").reduce((s, i) => s + i.amount, 0)
+    csvContent += `\n,,,TOTAL,,,,,${totalIn},${totalOut}\n`
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.setAttribute("download", `Buku_Kas_${activeTab}_${format(new Date(), "yyyyMMdd_HHmm")}.csv`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+
+    showToast("✓ File Excel (.CSV) berhasil diunduh!")
+  }
+
   const availableSourceBalance = fromWallet === "qris" ? summary.qris.balance : summary.cash.balance
 
   return (
@@ -114,26 +222,45 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-heading text-2xl font-bold text-foreground">Dompet Kas & Mutasi</h1>
+          <h1 className="font-heading text-2xl font-bold text-foreground">Buku Kas & Dompet</h1>
           <p className="text-muted-foreground text-sm mt-0.5">
-            Pemisahan saldo QRIS (Digital DOKU) vs Kas Tunai (Cash) dan riwayat transfer
+            Pemisahan saldo QRIS vs Kas Tunai, mutasi transfer, dan pembukuan detail
           </p>
         </div>
-        <button
-          onClick={() => setModalOpen(true)}
-          className="inline-flex items-center justify-center gap-2 bg-primary text-primary-foreground font-semibold px-4 py-2.5 rounded-xl hover:bg-primary/90 transition-all shadow-sm text-sm"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-          </svg>
-          Transfer Antar Dompet
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Download Excel Button */}
+          <button
+            onClick={handleDownloadExcel}
+            className="inline-flex items-center justify-center gap-2 bg-emerald-600 text-white font-semibold px-4 py-2.5 rounded-xl hover:bg-emerald-700 transition-all shadow-xs text-sm"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Download Excel (.CSV)
+          </button>
+
+          {/* Transfer Button */}
+          <button
+            onClick={() => setModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 bg-primary text-primary-foreground font-semibold px-4 py-2.5 rounded-xl hover:bg-primary/90 transition-all shadow-xs text-sm"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+            </svg>
+            Transfer Antar Dompet
+          </button>
+        </div>
       </div>
 
       {/* Balance Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         {/* Dompet QRIS */}
-        <div className="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-4">
+        <div
+          onClick={() => setActiveTab("qris")}
+          className={`cursor-pointer bg-card rounded-2xl border p-5 shadow-xs space-y-4 transition-all ${
+            activeTab === "qris" ? "border-blue-500 ring-2 ring-blue-500/20 shadow-md" : "border-border hover:border-border/80"
+          }`}
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center">
@@ -163,26 +290,34 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
 
           <div className="border-t border-border pt-3 space-y-1.5 text-xs">
             <div className="flex justify-between text-muted-foreground">
-              <span>Total Pemasukan:</span>
-              <span className="font-semibold text-foreground">+{formatRupiah(summary.qris.totalIncome)}</span>
+              <span>Pemasukan Iuran:</span>
+              <span className="font-semibold text-foreground">+{formatRupiah(summary.qris.invoiceIncome)}</span>
             </div>
             <div className="flex justify-between text-muted-foreground">
-              <span>Total Pengeluaran:</span>
+              <span>Pemasukan Lain:</span>
+              <span className="font-semibold text-foreground">+{formatRupiah(summary.qris.otherIncome)}</span>
+            </div>
+            <div className="flex justify-between text-muted-foreground">
+              <span>Pengeluaran QRIS:</span>
               <span className="font-semibold text-foreground">-{formatRupiah(summary.qris.expenses)}</span>
             </div>
             <div className="flex justify-between text-muted-foreground">
-              <span>Mutasi Keluar (ke Tunai):</span>
-              <span className="font-semibold text-amber-600">-{formatRupiah(summary.qris.transfersOut)}</span>
-            </div>
-            <div className="flex justify-between text-muted-foreground">
-              <span>Mutasi Masuk (dari Tunai):</span>
-              <span className="font-semibold text-emerald-600">+{formatRupiah(summary.qris.transfersIn)}</span>
+              <span>Net Mutasi Transfer:</span>
+              <span className={`font-semibold ${summary.qris.transfersIn - summary.qris.transfersOut >= 0 ? "text-emerald-600" : "text-amber-600"}`}>
+                {summary.qris.transfersIn - summary.qris.transfersOut >= 0 ? "+" : ""}
+                {formatRupiah(summary.qris.transfersIn - summary.qris.transfersOut)}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Dompet Tunai */}
-        <div className="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-4">
+        <div
+          onClick={() => setActiveTab("cash")}
+          className={`cursor-pointer bg-card rounded-2xl border p-5 shadow-xs space-y-4 transition-all ${
+            activeTab === "cash" ? "border-emerald-500 ring-2 ring-emerald-500/20 shadow-md" : "border-border hover:border-border/80"
+          }`}
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
@@ -209,26 +344,34 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
 
           <div className="border-t border-border pt-3 space-y-1.5 text-xs">
             <div className="flex justify-between text-muted-foreground">
-              <span>Total Pemasukan:</span>
-              <span className="font-semibold text-foreground">+{formatRupiah(summary.cash.totalIncome)}</span>
+              <span>Pemasukan Iuran:</span>
+              <span className="font-semibold text-foreground">+{formatRupiah(summary.cash.invoiceIncome)}</span>
             </div>
             <div className="flex justify-between text-muted-foreground">
-              <span>Total Pengeluaran:</span>
+              <span>Pemasukan Lain:</span>
+              <span className="font-semibold text-foreground">+{formatRupiah(summary.cash.otherIncome)}</span>
+            </div>
+            <div className="flex justify-between text-muted-foreground">
+              <span>Pengeluaran Kas:</span>
               <span className="font-semibold text-foreground">-{formatRupiah(summary.cash.expenses)}</span>
             </div>
             <div className="flex justify-between text-muted-foreground">
-              <span>Mutasi Keluar (ke QRIS):</span>
-              <span className="font-semibold text-amber-600">-{formatRupiah(summary.cash.transfersOut)}</span>
-            </div>
-            <div className="flex justify-between text-muted-foreground">
-              <span>Mutasi Masuk (dari QRIS):</span>
-              <span className="font-semibold text-emerald-600">+{formatRupiah(summary.cash.transfersIn)}</span>
+              <span>Net Mutasi Transfer:</span>
+              <span className={`font-semibold ${summary.cash.transfersIn - summary.cash.transfersOut >= 0 ? "text-emerald-600" : "text-amber-600"}`}>
+                {summary.cash.transfersIn - summary.cash.transfersOut >= 0 ? "+" : ""}
+                {formatRupiah(summary.cash.transfersIn - summary.cash.transfersOut)}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Total Kas Bersih */}
-        <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 text-white rounded-2xl p-5 shadow-sm space-y-4 flex flex-col justify-between">
+        <div
+          onClick={() => setActiveTab("all")}
+          className={`cursor-pointer bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 text-white rounded-2xl p-5 shadow-xs space-y-4 flex flex-col justify-between transition-all ${
+            activeTab === "all" ? "ring-2 ring-indigo-400/50 shadow-md" : ""
+          }`}
+        >
           <div>
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-widest text-slate-300">Total Kas Gabungan</span>
@@ -249,7 +392,7 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
               <span>Porsi QRIS:</span>
               <span className="font-semibold text-white">
                 {summary.totalBalance > 0
-                  ? `${Math.round((summary.qris.balance / summary.totalBalance) * 100)}%`
+                  ? `${Math.round((summary.qris.balance / summary.totalBalance) * 100)}% (${formatRupiah(summary.qris.balance)})`
                   : "0%"}
               </span>
             </div>
@@ -257,7 +400,7 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
               <span>Porsi Tunai:</span>
               <span className="font-semibold text-white">
                 {summary.totalBalance > 0
-                  ? `${Math.round((summary.cash.balance / summary.totalBalance) * 100)}%`
+                  ? `${Math.round((summary.cash.balance / summary.totalBalance) * 100)}% (${formatRupiah(summary.cash.balance)})`
                   : "0%"}
               </span>
             </div>
@@ -265,73 +408,163 @@ export default function WalletsClient({ initialSummary }: { initialSummary: Wall
         </div>
       </div>
 
-      {/* Riwayat Mutasi Transfer Antar Dompet */}
-      <div className="bg-card rounded-2xl border border-border overflow-hidden shadow-sm">
-        <div className="px-6 py-4 border-b border-border flex items-center justify-between">
-          <div>
-            <h2 className="font-heading font-bold text-foreground">Riwayat Mutasi Antar Dompet</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Catatan perpindahan saldo antara rekening QRIS dan kas tunai fisik
-            </p>
+      {/* Navigation Tabs & Controls */}
+      <div className="bg-card rounded-2xl border border-border p-4 shadow-xs space-y-4">
+        {/* Tabs Row */}
+        <div className="flex items-center justify-between flex-wrap gap-3 border-b border-border pb-3">
+          <div className="flex items-center gap-2 overflow-x-auto">
+            <button
+              onClick={() => setActiveTab("all")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === "all"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              Semua Transaksi ({allLedger.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("cash")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === "cash"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              💵 Dompet Kas Tunai ({allLedger.filter(i => i.wallet === "cash").length})
+            </button>
+            <button
+              onClick={() => setActiveTab("qris")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === "qris"
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              💳 Dompet QRIS / Bank ({allLedger.filter(i => i.wallet === "qris").length})
+            </button>
+            <button
+              onClick={() => setActiveTab("transfers")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === "transfers"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              🔄 Riwayat Mutasi Antar Dompet ({summary.transfers.length})
+            </button>
           </div>
-          <span className="text-xs font-medium text-muted-foreground bg-muted/60 px-3 py-1 rounded-lg">
-            {summary.transfers.length} transaksi
-          </span>
+
+          <div className="text-xs text-muted-foreground font-medium">
+            Menampilkan: <strong className="text-foreground">{filteredLedger.length}</strong> transaksi
+          </div>
         </div>
 
+        {/* Filter & Search Bar */}
+        <div className="flex flex-col sm:flex-row items-center gap-3">
+          <div className="relative flex-1 w-full">
+            <svg
+              className="w-4 h-4 text-muted-foreground absolute left-3.5 top-3"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari transaksi, nama siswa, keterangan..."
+              className="w-full pl-9 pr-4 py-2 bg-background border border-border rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+            />
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="w-full sm:w-48 py-2 px-3 bg-background border border-border rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all shrink-0"
+          >
+            <option value="all">Semua Kategori</option>
+            {availableCategories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Detailed Ledger Table */}
+      <div className="bg-card rounded-2xl border border-border overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-                <th className="text-left px-6 py-3">Tanggal</th>
-                <th className="text-left px-6 py-3">Arah Transfer</th>
-                <th className="text-right px-6 py-3">Nominal</th>
-                <th className="text-left px-6 py-3">Keterangan</th>
-                <th className="text-left px-6 py-3 hidden md:table-cell">Diproses Oleh</th>
+                <th className="text-left px-5 py-3">Tanggal</th>
+                <th className="text-left px-5 py-3">Dompet</th>
+                <th className="text-left px-5 py-3">Kategori</th>
+                <th className="text-left px-5 py-3">Rincian Transaksi & Siswa</th>
+                <th className="text-right px-5 py-3">Uang Masuk</th>
+                <th className="text-right px-5 py-3">Uang Keluar</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {summary.transfers.length === 0 && (
+              {filteredLedger.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground">
-                    Belum ada riwayat transfer antar dompet.
+                  <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground text-sm">
+                    Tidak ada transaksi yang cocok dengan filter yang dipilih.
                   </td>
                 </tr>
               )}
-              {summary.transfers.map((t) => {
-                const isQrisToCash = t.fromWallet === "qris" && t.toWallet === "cash"
+              {filteredLedger.map((item) => {
+                const isIncome = item.type === "IN"
+                const isQris = item.wallet === "qris"
+
                 return (
-                  <tr key={t.id} className="hover:bg-muted/20 transition-colors">
-                    <td className="px-6 py-3.5 text-xs text-muted-foreground whitespace-nowrap">
-                      {format(new Date(t.date), "d MMM yyyy", { locale: localeId })}
+                  <tr key={item.id} className="hover:bg-muted/20 transition-colors">
+                    {/* Tanggal */}
+                    <td className="px-5 py-3.5 text-xs text-muted-foreground whitespace-nowrap">
+                      {format(new Date(item.date), "d MMM yyyy, HH:mm", { locale: localeId })}
                     </td>
-                    <td className="px-6 py-3.5">
-                      {isQrisToCash ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                          <span>QRIS</span>
-                          <svg className="w-3.5 h-3.5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                          </svg>
-                          <span>Tunai (Tarik)</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200">
-                          <span>Tunai</span>
-                          <svg className="w-3.5 h-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                          </svg>
-                          <span>QRIS (Setor)</span>
-                        </span>
+
+                    {/* Dompet */}
+                    <td className="px-5 py-3.5 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border ${
+                          isQris
+                            ? "bg-blue-50 text-blue-700 border-blue-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        }`}
+                      >
+                        {isQris ? "💳 QRIS / Bank" : "💵 Kas Tunai"}
+                      </span>
+                    </td>
+
+                    {/* Kategori */}
+                    <td className="px-5 py-3.5 whitespace-nowrap">
+                      <span className="text-xs font-medium bg-muted/60 text-foreground px-2 py-0.5 rounded-md border border-border">
+                        {item.category}
+                      </span>
+                    </td>
+
+                    {/* Rincian Transaksi */}
+                    <td className="px-5 py-3.5">
+                      <p className="font-semibold text-foreground text-xs">{item.title}</p>
+                      {item.description && (
+                        <p className="text-[11px] text-muted-foreground mt-0.5">{item.description}</p>
                       )}
                     </td>
-                    <td className="px-6 py-3.5 text-right font-heading font-bold text-foreground">
-                      {formatRupiah(t.amount)}
+
+                    {/* Uang Masuk (Debet) */}
+                    <td className="px-5 py-3.5 text-right font-heading font-bold text-xs whitespace-nowrap text-emerald-600">
+                      {isIncome ? `+${formatRupiah(item.amount)}` : "—"}
                     </td>
-                    <td className="px-6 py-3.5 text-xs text-muted-foreground">
-                      {t.notes || "—"}
-                    </td>
-                    <td className="px-6 py-3.5 text-xs text-muted-foreground hidden md:table-cell">
-                      {t.transferredBy}
+
+                    {/* Uang Keluar (Kredit) */}
+                    <td className="px-5 py-3.5 text-right font-heading font-bold text-xs whitespace-nowrap text-red-600">
+                      {!isIncome ? `-${formatRupiah(item.amount)}` : "—"}
                     </td>
                   </tr>
                 )
