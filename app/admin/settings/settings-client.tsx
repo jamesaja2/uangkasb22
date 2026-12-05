@@ -4,6 +4,7 @@ import { useState, useTransition } from "react"
 import { updateSettings } from "@/app/actions/admin"
 import { useRouter } from "next/navigation"
 import type { Settings } from "@/lib/db/schema"
+import { calculateQrisMdr } from "@/lib/utils"
 
 function formatRupiah(n: number) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
@@ -50,7 +51,7 @@ export default function SettingsClient({ initialSettings }: { initialSettings: S
 
   const monthlyAmt = Number(form.monthlyAmount) || 0
   const mdr = Number(form.mdrPercent) || 0
-  const mdrAmount = Math.ceil(monthlyAmt * (mdr / 100))
+  const { mdrAmount, grossAmount } = calculateQrisMdr(monthlyAmt, mdr)
 
   return (
     <div className="space-y-8 max-w-2xl">
@@ -123,7 +124,7 @@ export default function SettingsClient({ initialSettings }: { initialSettings: S
             <input name="mdrPercent" type="number" required min={0} max={5} step={0.01} value={form.mdrPercent} onChange={handleChange}
               className="w-full border border-input rounded-lg px-3 py-2.5 text-sm bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
             <p className="text-xs text-muted-foreground mt-1">
-              Contoh: iuran {formatRupiah(monthlyAmt)} + MDR {mdr}% = tambahan {formatRupiah(mdrAmount)} &rarr; total {formatRupiah(monthlyAmt + mdrAmount)}
+              Contoh: iuran {formatRupiah(monthlyAmt)} + MDR {mdr}% = tambahan {formatRupiah(mdrAmount)} &rarr; total bayar QRIS {formatRupiah(grossAmount)}
             </p>
           </div>
         </div>

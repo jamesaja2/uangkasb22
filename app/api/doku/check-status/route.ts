@@ -3,13 +3,16 @@ import { auth } from "@/lib/auth"
 import { headers } from "next/headers"
 import { db } from "@/lib/db"
 import { invoices, paymentLogs, billingPeriods, settings } from "@/lib/db/schema"
-import { eq } from "drizzle-orm"
+import { eq, and, ne } from "drizzle-orm"
 import { checkGatewayPayment } from "@/lib/payment-gateway"
 import { randomUUID } from "crypto"
 import { sendPaymentSuccessEmail } from "@/lib/email"
+import { ensureDbInitialized } from "@/lib/db/init"
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureDbInitialized()
+
     const session = await auth.api.getSession({ headers: await headers() })
     if (!session?.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -42,54 +45,54 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    // Ambil semua tagihan dengan trx_id yang sama (mendukung single maupun multi-invoice)
-    const relatedInvoices = await db
-      .select()
-      .from(invoices)
-      .where(eq(invoices.dokuOrderId, inv.dokuOrderId))
-
-    const unpaidRelated = relatedInvoices.filter((r) => r.status !== "paid")
-    const expectedAmount = unpaidRelated.reduce(
-      (sum, r) => sum + (r.totalAmount || r.baseAmount + r.penaltyAmount + r.mdrAmount),
-      0
-    )
-
+    // Cek server-to-server menggunakan POST /check-payment { trx_id }
     const result = await checkGatewayPayment({
-      amount: expectedAmount,
       trxId: inv.dokuOrderId,
     })
 
-    if (result.paid) {
+    const isPaid = result.paid || String(result.status || "").toUpperCase() === "PAID"
+
+    if (isPaid) {
+      const relatedInvoices = await db
+        .select()
+        .from(invoices)
+        .where(eq(invoices.dokuOrderId, inv.dokuOrderId))
+
       const paidAt = result.transaction?.transaction_time
         ? new Date(result.transaction.transaction_time)
         : new Date()
       const [cfg] = await db.select().from(settings).limit(1)
+      const orgName = cfg?.organizationName ?? "KasKu Arisan"
       const issuer = result.transaction?.payer_issuer ? ` (${result.transaction.payer_issuer})` : ""
 
-      for (const target of unpaidRelated) {
-        await db.update(invoices).set({
-          status: "paid",
-          paymentMethod: "qris",
-          paidAt,
-          updatedAt: new Date(),
-        }).where(eq(invoices.id, target.id))
+      let anyUpdated = false
 
-        const existingLog = await db
-          .select()
-          .from(paymentLogs)
-          .where(eq(paymentLogs.invoiceId, target.id))
-          .limit(1)
+      for (const target of relatedInvoices) {
+        const paidGrossAmount = target.baseAmount + target.penaltyAmount + target.mdrAmount
 
-        if (existingLog.length === 0) {
-          const targetAmount = target.totalAmount || target.baseAmount + target.penaltyAmount + target.mdrAmount
+        // Atomic conditional update agar tidak bentrok dengan Webhook
+        const updated = await db
+          .update(invoices)
+          .set({
+            status: "paid",
+            paymentMethod: "qris",
+            totalAmount: paidGrossAmount,
+            paidAt,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(invoices.id, target.id), ne(invoices.status, "paid")))
+          .returning({ id: invoices.id })
+
+        if (updated.length > 0) {
+          anyUpdated = true
           await db.insert(paymentLogs).values({
             id: randomUUID(),
             invoiceId: target.id,
             memberEmail: target.memberEmail,
-            amount: targetAmount,
+            amount: paidGrossAmount,
             method: "qris",
             status: "paid",
-            note: `QRIS GoPay Merchant${issuer} - ${inv.dokuOrderId}`,
+            note: `QRIS Check-Status${issuer} - ${inv.dokuOrderId}`,
           })
 
           const [period] = target.billingPeriodId && target.billingPeriodId !== "custom"
@@ -98,11 +101,11 @@ export async function POST(req: NextRequest) {
 
           await sendPaymentSuccessEmail({
             to: target.memberEmail,
-            orgName: cfg?.organizationName ?? "KasKu Arisan",
+            orgName,
             month: period?.month,
             year: period?.year,
             title: target.title,
-            amount: targetAmount,
+            amount: paidGrossAmount,
             method: `QRIS${issuer}`,
             paidAt,
             invoiceId: target.id,
@@ -113,16 +116,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         status: "paid",
-        updated: true,
+        updated: anyUpdated,
         transaction: result.transaction,
       })
     }
 
+    const gatewayStatus = String(result.status || "PENDING").toUpperCase()
+    const statusMsg =
+      gatewayStatus === "EXPIRED"
+        ? "Kode QRIS sebelumnya sudah kedaluwarsa (lewat 5 menit). Silakan klik Bayar via QRIS untuk membuat kode baru."
+        : "Pembayaran belum terdeteksi. Jika sudah transfer, tunggu beberapa detik lalu klik Cek Status lagi."
+
     return NextResponse.json({
       success: true,
       status: inv.status,
-      dokuStatus: "PENDING",
-      message: "Pembayaran belum terdeteksi. Jika sudah transfer, tunggu beberapa detik lalu klik Cek Status lagi.",
+      dokuStatus: gatewayStatus,
+      message: statusMsg,
     })
   } catch (err: any) {
     console.error("[Payment Gateway Check Status Error]:", err)

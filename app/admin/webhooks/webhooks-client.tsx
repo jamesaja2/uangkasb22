@@ -15,8 +15,8 @@ export default function WebhooksClient({ initialLogs }: { initialLogs: WebhookLo
   const [isRefreshing, setIsRefreshing] = useState(false)
 
   const webhookUrl = typeof window !== "undefined"
-    ? `${window.location.origin}/api/doku/callback`
-    : "https://your-domain.com/api/doku/callback"
+    ? `${window.location.origin}/api/webhook/qris`
+    : "https://kas.jamestimothy.com/api/webhook/qris"
 
   function copyToClipboard(text: string) {
     navigator.clipboard.writeText(text)
@@ -50,7 +50,7 @@ export default function WebhooksClient({ initialLogs }: { initialLogs: WebhookLo
         <div>
           <h1 className="font-heading text-2xl font-bold text-foreground">Webhook Logs Internal</h1>
           <p className="text-muted-foreground text-sm mt-0.5">
-            Log notifikasi transaksi otomatis dari DOKU Payment Gateway
+            Log notifikasi transaksi otomatis (`payment.paid`) dari Multi-Site QRIS Gateway
           </p>
         </div>
         <button
@@ -76,11 +76,14 @@ export default function WebhooksClient({ initialLogs }: { initialLogs: WebhookLo
         <div className="space-y-1">
           <p className="font-semibold text-blue-900 flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
-            URL Notifikasi / Webhook untuk Dashboard DOKU:
+            URL Webhook untuk Admin Panel QRIS Gateway (`payments.jamestimothy.com/admin`):
           </p>
           <code className="text-xs font-mono bg-blue-100/70 text-blue-800 px-2.5 py-1 rounded-md inline-block break-all">
             {webhookUrl}
           </code>
+          <p className="text-xs text-blue-800/80 pt-0.5">
+            Opsional keamanan ekstra: pasang <code className="font-mono">GATEWAY_WEBHOOK_SECRET</code> di Vercel sesuai <code className="font-mono">webhook_secret</code> site Anda.
+          </p>
         </div>
         <button
           onClick={() => copyToClipboard(webhookUrl)}
@@ -125,7 +128,7 @@ export default function WebhooksClient({ initialLogs }: { initialLogs: WebhookLo
               {logs.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground">
-                    Belum ada webhook yang masuk dari DOKU. Pastikan URL Webhook telah didaftarkan di DOKU Dashboard.
+                    Belum ada webhook yang masuk. Pastikan URL Webhook di atas sudah dipasang pada pengaturan site di Admin Panel QRIS Gateway.
                   </td>
                 </tr>
               )}

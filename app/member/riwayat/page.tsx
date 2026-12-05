@@ -1,6 +1,6 @@
 import { getMyInvoices } from "@/app/actions/member"
 import { StatusBadge } from "@/components/status-badge"
-import { formatRupiah, formatBulan } from "@/lib/utils"
+import { formatRupiah, getInvoiceTitle } from "@/lib/utils"
 import { format } from "date-fns"
 import { id } from "date-fns/locale"
 
@@ -40,7 +40,7 @@ export default async function RiwayatPage() {
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-foreground">
-                      {period ? formatBulan(period.month, period.year) : "—"}
+                      {getInvoiceTitle(invoice, period)}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {invoice.paidAt
@@ -55,11 +55,22 @@ export default async function RiwayatPage() {
                 </div>
                 <div className="text-right flex-shrink-0">
                   <p className="text-sm font-bold text-foreground">
-                    {formatRupiah(invoice.baseAmount + invoice.penaltyAmount)}
+                    {formatRupiah(
+                      invoice.baseAmount +
+                        invoice.penaltyAmount +
+                        (invoice.paymentMethod === "qris" ? invoice.mdrAmount : 0)
+                    )}
                   </p>
-                  {invoice.penaltyAmount > 0 && (
+                  {(invoice.penaltyAmount > 0 || (invoice.paymentMethod === "qris" && invoice.mdrAmount > 0)) && (
                     <p className="text-xs text-muted-foreground">
-                      termasuk denda {formatRupiah(invoice.penaltyAmount)}
+                      {[
+                        invoice.penaltyAmount > 0 ? `denda ${formatRupiah(invoice.penaltyAmount)}` : null,
+                        invoice.paymentMethod === "qris" && invoice.mdrAmount > 0
+                          ? `MDR ${formatRupiah(invoice.mdrAmount)}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" + ")}
                     </p>
                   )}
                 </div>

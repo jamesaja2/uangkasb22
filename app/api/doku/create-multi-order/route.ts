@@ -2,24 +2,42 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { headers } from "next/headers"
 import { db } from "@/lib/db"
-import { invoices, billingPeriods, settings } from "@/lib/db/schema"
+import { invoices, members, billingPeriods, settings } from "@/lib/db/schema"
 import { eq, and, inArray } from "drizzle-orm"
-import { createDynamicQris } from "@/lib/payment-gateway"
+import { createDynamicQris, type QrisItem } from "@/lib/payment-gateway"
 import { checkAndApplyPenalties } from "@/lib/penalty"
+import { ensureDbInitialized } from "@/lib/db/init"
+import { calculateQrisMdr, getInvoiceTitle } from "@/lib/utils"
+
+function resolveAppUrl(req: NextRequest, clientUrl?: string): string {
+  if (process.env.NEXT_PUBLIC_APP_URL) {
+    return process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")
+  }
+  const originHeader = req.headers.get("origin") || req.headers.get("referer")
+  let derivedUrl = clientUrl
+  if (!derivedUrl && originHeader) {
+    try {
+      derivedUrl = new URL(originHeader).origin
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return (derivedUrl || "https://kas.jamestimothy.com").replace(/\/$/, "")
+}
 
 export async function POST(req: NextRequest) {
+  await ensureDbInitialized()
+
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-  const { invoiceIds } = await req.json()
+  const { invoiceIds, appUrl: clientUrl } = await req.json()
   if (!invoiceIds || !Array.isArray(invoiceIds) || invoiceIds.length === 0) {
     return NextResponse.json({ error: "invoiceIds required" }, { status: 400 })
   }
 
-  // Otomatis pastikan denda keterlambatan dihitung terbaru sebelum bayar
   await checkAndApplyPenalties(session.user.email)
 
-  // Get invoices and verify ownership
   const rows = await db
     .select({ invoice: invoices, period: billingPeriods })
     .from(invoices)
@@ -34,22 +52,67 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Beberapa tagihan sudah lunas, muat ulang halaman" }, { status: 400 })
   }
 
+  const [memberRow] = await db.select().from(members).where(eq(members.email, session.user.email)).limit(1)
   const cfg = await db.select().from(settings).limit(1)
   const mdrPct = Number(cfg[0]?.mdrPercent ?? 0.7)
+  const orgName = cfg[0]?.organizationName ?? "KasKu Arisan"
 
-  let totalWithMdr = 0
-  const rowTotals = rows.map((row) => {
-    const rowBaseTotal = row.invoice.baseAmount + row.invoice.penaltyAmount
-    const rowTotal = mdrPct > 0 ? Math.ceil(rowBaseTotal / (1 - mdrPct / 100)) : rowBaseTotal
-    const rowMdr = rowTotal - rowBaseTotal
-    totalWithMdr += rowTotal
-    return { id: row.invoice.id, rowTotal, rowMdr }
+  // Hitung MDR satu kali dari total gabungan agar 100% persis dengan tampilan di halaman daftar tagihan
+  const combinedNet = rows.reduce((sum, r) => sum + r.invoice.baseAmount + r.invoice.penaltyAmount, 0)
+  const { mdrAmount: totalMdr, grossAmount } = calculateQrisMdr(combinedNet, mdrPct)
+
+  // Distribusi MDR proporsional ke masing-masing tagihan sehingga sum(rowTotal) === grossAmount tepat tanpa selisih Rp 1 pun
+  let allocatedMdr = 0
+  const rowBreakdowns = rows.map((row, idx) => {
+    const rowNet = row.invoice.baseAmount + row.invoice.penaltyAmount
+    let rowMdr = 0
+    if (totalMdr > 0 && combinedNet > 0) {
+      if (idx === rows.length - 1) {
+        rowMdr = totalMdr - allocatedMdr
+      } else {
+        rowMdr = Math.floor((totalMdr * rowNet) / combinedNet)
+        allocatedMdr += rowMdr
+      }
+    }
+    return {
+      id: row.invoice.id,
+      title: getInvoiceTitle(row.invoice, row.period),
+      rowNet,
+      rowMdr,
+      rowTotal: rowNet + rowMdr,
+    }
   })
 
-  try {
-    const qris = await createDynamicQris(totalWithMdr)
+  const items: QrisItem[] = rowBreakdowns.map((b) => ({
+    name: b.title,
+    qty: 1,
+    price: b.rowNet,
+  }))
+  if (totalMdr > 0) {
+    items.push({
+      name: `Biaya Layanan QRIS (${mdrPct}%)`,
+      qty: 1,
+      price: totalMdr,
+    })
+  }
 
-    for (const item of rowTotals) {
+  const appUrl = resolveAppUrl(req, clientUrl)
+  const externalId = `MULTI-${invoiceIds[0].slice(0, 8).toUpperCase()}-${Date.now()}`
+
+  try {
+    const qris = await createDynamicQris({
+      amount: grossAmount,
+      external_id: externalId,
+      customer_name: memberRow?.name || session.user.name || session.user.email,
+      customer_email: session.user.email,
+      customer_phone: memberRow?.phone || undefined,
+      items,
+      notes: `Pembayaran ${rows.length} tagihan - ${orgName}`,
+      webhook_url: `${appUrl}/api/webhook/qris`,
+      redirect_url: `${appUrl}/member/invoices/${invoiceIds[0]}`,
+    })
+
+    for (const item of rowBreakdowns) {
       await db.update(invoices).set({
         dokuOrderId: qris.trx_id,
         dokuPaymentUrl: qris.qris_url,
@@ -64,7 +127,7 @@ export async function POST(req: NextRequest) {
       orderId: qris.trx_id,
       qrisId: qris.qris_id,
       expiresAt: qris.expires_at,
-      totalAmount: totalWithMdr,
+      totalAmount: grossAmount,
     })
   } catch (err: any) {
     console.error("[Payment Gateway] create-multi-order error:", err)

@@ -6,7 +6,6 @@ export async function checkAndApplyPenalties(memberEmail?: string) {
   try {
     const [cfg] = await db.select().from(settings).limit(1)
     const penaltyPerWeek = cfg?.penaltyPerWeek ?? 5000
-    const mdrPct = Number(cfg?.mdrPercent ?? 0.7)
     const now = new Date()
 
     // Ambil seluruh tagihan yang belum lunas (status selain 'paid')
@@ -52,21 +51,20 @@ export async function checkAndApplyPenalties(memberEmail?: string) {
         inv.status !== newStatus
 
       if (hasChanged) {
-        const totalAmount = inv.baseAmount + newPenalty
-        const mdrAmount = Math.ceil(totalAmount * (mdrPct / 100))
-        
-        // Jika nominal berubah karena kenaikan denda, reset URL DOKU lama agar menghasilkan QRIS nominal terbaru saat dibayar
-        const shouldResetDoku = inv.penaltyAmount !== newPenalty && Boolean(inv.dokuOrderId)
+        const netTotal = inv.baseAmount + newPenalty
+        // Jika nominal denda berubah, reset transaksi QRIS lama agar saat bayar dibuat ulang dengan nominal terbaru
+        const shouldResetQris = inv.penaltyAmount !== newPenalty && Boolean(inv.dokuOrderId)
+        const nextMdr = shouldResetQris ? 0 : inv.mdrAmount
 
         await db
           .update(invoices)
           .set({
             penaltyAmount: newPenalty,
             penaltyWeeks: weeksOverdue,
-            mdrAmount,
-            totalAmount,
+            mdrAmount: nextMdr,
+            totalAmount: netTotal + nextMdr,
             status: newStatus,
-            ...(shouldResetDoku ? { dokuOrderId: null, dokuPaymentUrl: null } : {}),
+            ...(shouldResetQris ? { dokuOrderId: null, dokuPaymentUrl: null } : {}),
             updatedAt: new Date(),
           })
           .where(eq(invoices.id, inv.id))

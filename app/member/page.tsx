@@ -1,7 +1,7 @@
 import { getMyStats, getMyInvoices, getMemberFinancialTransparency } from "@/app/actions/member"
 import { StatCard } from "@/components/stat-card"
 import { StatusBadge } from "@/components/status-badge"
-import { formatRupiah, formatBulan } from "@/lib/utils"
+import { formatRupiah, getInvoiceTitle } from "@/lib/utils"
 import Link from "next/link"
 
 export default async function MemberDashboardPage() {
@@ -60,13 +60,10 @@ export default async function MemberDashboardPage() {
             </div>
             <div>
               <p className="text-sm font-semibold text-amber-800">
-                Tagihan Belum Lunas —{" "}
-                {latestUnpaid.period
-                  ? formatBulan(latestUnpaid.period.month, latestUnpaid.period.year)
-                  : ""}
+                Tagihan Belum Lunas — {getInvoiceTitle(latestUnpaid.invoice, latestUnpaid.period)}
               </p>
               <p className="text-xs text-amber-700 mt-0.5">
-                Total: {formatRupiah(latestUnpaid.invoice.totalAmount + latestUnpaid.invoice.mdrAmount)}
+                Nominal: {formatRupiah(latestUnpaid.invoice.baseAmount + latestUnpaid.invoice.penaltyAmount)}
                 {latestUnpaid.invoice.penaltyAmount > 0 && (
                   <span className="ml-1">(termasuk denda {formatRupiah(latestUnpaid.invoice.penaltyAmount)})</span>
                 )}
@@ -151,7 +148,7 @@ export default async function MemberDashboardPage() {
               >
                 <div>
                   <p className="text-sm font-semibold text-foreground">
-                    {period ? formatBulan(period.month, period.year) : "—"}
+                    {getInvoiceTitle(invoice, period)}
                   </p>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {formatRupiah(invoice.baseAmount)}

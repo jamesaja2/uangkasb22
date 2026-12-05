@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation"
 import { format } from "date-fns"
 import { id as localeId } from "date-fns/locale"
 import { StatusBadge } from "@/components/status-badge"
-import { markAsPaidCash } from "@/app/actions/admin"
+import { markAsPaidManual } from "@/app/actions/admin"
+import { getInvoiceTitle } from "@/lib/utils"
 import type { Member, Invoice, BillingPeriod } from "@/lib/db/schema"
 
 function formatRupiah(n: number) {
@@ -39,6 +40,8 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
   const router = useRouter()
   const [invoices, setInvoices] = useState(data.invoices)
   const [cashModalInvoice, setCashModalInvoice] = useState<Invoice | null>(null)
+  const [payMethod, setPayMethod] = useState<"cash" | "qris">("cash")
+  const [waivePenalty, setWaivePenalty] = useState(false)
   const [cashNote, setCashNote] = useState("")
   const [isPending, startTransition] = useTransition()
   const [toast, setToast] = useState<string | null>(null)
@@ -48,9 +51,20 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
     setTimeout(() => setToast(null), 3500)
   }
 
+  function openPayModal(inv: Invoice) {
+    setCashModalInvoice(inv)
+    setPayMethod("cash")
+    setWaivePenalty(false)
+    setCashNote("")
+  }
+
   async function handleConfirmCashPay() {
     if (!cashModalInvoice) return
     const targetId = cashModalInvoice.id
+    const finalPenalty = waivePenalty ? 0 : cashModalInvoice.penaltyAmount
+    const methodToSend = payMethod
+    const waiveToSend = waivePenalty
+    const note = cashNote
 
     // Optimistic update
     setInvoices((prev) =>
@@ -61,7 +75,9 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
               invoice: {
                 ...r.invoice,
                 status: "paid",
-                paymentMethod: "cash",
+                paymentMethod: methodToSend,
+                penaltyAmount: finalPenalty,
+                totalAmount: r.invoice.baseAmount + finalPenalty,
                 paidAt: new Date() as any,
               },
             }
@@ -69,15 +85,17 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
       )
     )
 
-    const modalId = cashModalInvoice.id
-    const note = cashNote
     setCashModalInvoice(null)
     setCashNote("")
-    showToast("Tagihan berhasil ditandai Lunas Tunai!")
+    showToast(`Tagihan berhasil ditandai Lunas (${methodToSend === "qris" ? "QRIS" : "Cash"}${waiveToSend ? ", tanpa denda" : ""})!`)
 
     startTransition(async () => {
       try {
-        await markAsPaidCash(modalId, note)
+        await markAsPaidManual(targetId, {
+          method: methodToSend,
+          waivePenalty: waiveToSend,
+          note,
+        })
         router.refresh()
       } catch (e: any) {
         showToast(e.message || "Gagal mengubah status tagihan")
@@ -231,14 +249,13 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
               )}
               {invoices.map(({ invoice: inv, period }) => {
                 const isPaid = inv.status === "paid"
-                const periodLabel = period
-                  ? `${MONTHS_ID[period.month - 1]} ${period.year}`
-                  : "—"
+                const isCustom = Boolean(inv.isCustom || inv.billingPeriodId === "custom")
+                const periodLabel = getInvoiceTitle(inv, period)
 
                 return (
                   <tr key={inv.id} className="hover:bg-muted/20 transition-colors">
                     <td className="px-6 py-3.5 font-medium text-foreground whitespace-nowrap">
-                      {periodLabel}
+                      {isCustom ? `✨ ${periodLabel}` : periodLabel}
                     </td>
                     <td className="px-6 py-3.5 text-right text-muted-foreground">
                       {formatRupiah(inv.baseAmount)}
@@ -247,7 +264,7 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
                       {inv.penaltyAmount > 0 ? `+${formatRupiah(inv.penaltyAmount)}` : "—"}
                     </td>
                     <td className="px-6 py-3.5 text-right font-heading font-bold text-foreground">
-                      {formatRupiah(inv.totalAmount || inv.baseAmount + inv.penaltyAmount)}
+                      {formatRupiah(inv.baseAmount + inv.penaltyAmount)}
                     </td>
                     <td className="px-6 py-3.5">
                       <StatusBadge status={inv.status as any} />
@@ -271,10 +288,10 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
                     <td className="px-6 py-3.5 text-right">
                       {!isPaid ? (
                         <button
-                          onClick={() => setCashModalInvoice(inv)}
+                          onClick={() => openPayModal(inv)}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold transition-colors shadow-xs"
                         >
-                          Tandai Lunas Tunai
+                          Centang Lunas
                         </button>
                       ) : (
                         <span className="text-xs text-emerald-700 font-semibold">✓ Lunas</span>
@@ -288,29 +305,79 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
         </div>
       </div>
 
-      {/* Cash Modal Confirmation */}
+      {/* Manual Payment Modal Confirmation */}
       {cashModalInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
           <div className="bg-card rounded-2xl border border-border shadow-2xl w-full max-w-md p-6 space-y-4 animate-in fade-in zoom-in-95">
             <h2 className="font-heading font-bold text-lg text-foreground">
-              Konfirmasi Pelunasan Tunai
+              Konfirmasi Pelunasan Manual
             </h2>
-            <p className="text-xs text-muted-foreground">
-              Apakah siswa ini sudah membayar tunai (cash) kepada admin secara langsung?
-            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPayMethod("cash")}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                  payMethod === "cash"
+                    ? "bg-emerald-600 text-white border-emerald-600"
+                    : "bg-background text-foreground border-border hover:bg-muted"
+                }`}
+              >
+                💵 Cash (Tunai)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayMethod("qris")}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                  payMethod === "qris"
+                    ? "bg-blue-600 text-white border-blue-600"
+                    : "bg-background text-foreground border-border hover:bg-muted"
+                }`}
+              >
+                📱 QRIS
+              </button>
+            </div>
 
             <div className="bg-muted/50 rounded-xl p-3.5 text-xs space-y-1">
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Total yang Diterima:</span>
+                <span className="text-muted-foreground">Nominal Pokok:</span>
+                <span className="font-semibold text-foreground">{formatRupiah(cashModalInvoice.baseAmount)}</span>
+              </div>
+              {cashModalInvoice.penaltyAmount > 0 && (
+                <div className="flex justify-between">
+                  <span className={waivePenalty ? "text-muted-foreground line-through" : "text-red-500"}>Denda:</span>
+                  <span className={waivePenalty ? "font-semibold text-emerald-600" : "font-semibold text-red-500"}>
+                    {waivePenalty ? "Rp 0 (Dihapuskan)" : `+ ${formatRupiah(cashModalInvoice.penaltyAmount)}`}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-border pt-1.5 mt-1">
+                <span className="text-muted-foreground font-semibold">Total Diterima:</span>
                 <span className="font-bold text-foreground">
-                  {formatRupiah(cashModalInvoice.totalAmount || cashModalInvoice.baseAmount + cashModalInvoice.penaltyAmount)}
+                  {formatRupiah(cashModalInvoice.baseAmount + (waivePenalty ? 0 : cashModalInvoice.penaltyAmount))}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Dompet Penerima:</span>
-                <span className="font-semibold text-emerald-600">Dompet Kas Tunai (Cash)</span>
+                <span className="font-semibold text-emerald-600">
+                  {payMethod === "qris" ? "Dompet QRIS" : "Dompet Kas Tunai (Cash)"}
+                </span>
               </div>
             </div>
+
+            {cashModalInvoice.penaltyAmount > 0 && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={waivePenalty}
+                  onChange={(e) => setWaivePenalty(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded accent-amber-600"
+                />
+                <div>
+                  <div className="font-semibold text-foreground">Centang Lunas Tanpa Denda</div>
+                  <div className="text-muted-foreground">Hapus denda {formatRupiah(cashModalInvoice.penaltyAmount)}</div>
+                </div>
+              </label>
+            )}
 
             <div>
               <label className="text-xs font-semibold text-muted-foreground block mb-1.5">
@@ -337,9 +404,11 @@ export default function MemberDetailClient({ data }: { data: MemberDetailData })
                 type="button"
                 onClick={handleConfirmCashPay}
                 disabled={isPending}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-all shadow-xs disabled:opacity-50"
+                className={`px-5 py-2.5 rounded-xl text-white text-sm font-semibold transition-all shadow-xs disabled:opacity-50 ${
+                  payMethod === "qris" ? "bg-blue-600 hover:bg-blue-700" : "bg-emerald-600 hover:bg-emerald-700"
+                }`}
               >
-                {isPending ? "Memproses..." : "Konfirmasi Lunas"}
+                {isPending ? "Memproses..." : `Konfirmasi Lunas (${payMethod === "qris" ? "QRIS" : "Cash"})`}
               </button>
             </div>
           </div>

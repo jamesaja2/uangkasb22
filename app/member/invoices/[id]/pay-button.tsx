@@ -8,10 +8,10 @@ interface PayButtonProps {
   invoiceId: string
   amount: number
   dokuOrderId?: string
-  dokuPaymentUrl?: string
+  autoCheck?: boolean
 }
 
-export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: PayButtonProps) {
+export function PayButton({ invoiceId, amount, dokuOrderId, autoCheck }: PayButtonProps) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [statusLoading, setStatusLoading] = useState(false)
@@ -19,14 +19,15 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
   const [checkMsg, setCheckMsg] = useState<string | null>(null)
   const [isSuccess, setIsSuccess] = useState(false)
 
-  // Otomatis cek status dari server DOKU ketika halaman ini dibuka (misal saat baru kembali dari halaman bayar DOKU)
+  // Otomatis cek status saat halaman dibuka jika sudah pernah buat QRIS atau baru di-redirect dari halaman QRIS
   useEffect(() => {
-    if (dokuOrderId && !isSuccess) {
+    if ((dokuOrderId || autoCheck) && !isSuccess) {
       handleCheckStatus()
     }
-  }, [dokuOrderId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dokuOrderId, autoCheck])
 
-  async function handlePayQris(forceCreate = false) {
+  async function handlePayQris() {
     setLoading(true)
     setError(null)
     setCheckMsg(null)
@@ -34,10 +35,10 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
       const res = await fetch("/api/doku/create-order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoiceId, forceCreate, appUrl: window.location.origin }),
+        body: JSON.stringify({ invoiceId, appUrl: window.location.origin }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Gagal membuat order")
+      if (!res.ok) throw new Error(data.error || "Gagal membuat QRIS")
       if (data.paymentUrl) {
         if (window.self !== window.top) {
           window.open(data.paymentUrl, "_blank")
@@ -101,26 +102,26 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
           <span>{checkMsg}</span>
         </div>
       )}
-      
+
       <button
-        onClick={() => handlePayQris(false)}
+        onClick={handlePayQris}
         disabled={loading || statusLoading || isSuccess}
         className="w-full flex items-center justify-center gap-2.5 bg-primary text-primary-foreground font-semibold py-3.5 px-5 rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-60 disabled:cursor-not-allowed shadow-sm"
       >
         {loading ? (
           <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
           </svg>
         ) : (
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="3" width="7" height="7" rx="1"/>
-            <rect x="14" y="3" width="7" height="7" rx="1"/>
-            <rect x="3" y="14" width="7" height="7" rx="1"/>
-            <path strokeLinecap="round" d="M14 14h.01M18 14h.01M14 18h.01M18 18h.01"/>
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <path strokeLinecap="round" d="M14 14h.01M18 14h.01M14 18h.01M18 18h.01" />
           </svg>
         )}
-        {loading ? "Memproses..." : dokuPaymentUrl ? `Lanjutkan Pembayaran QRIS — ${formatRupiah(amount)}` : `Bayar via QRIS — ${formatRupiah(amount)}`}
+        {loading ? "Membuat QRIS..." : `Bayar via QRIS — ${formatRupiah(amount)}`}
       </button>
 
       {dokuOrderId && (
@@ -132,33 +133,21 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
         >
           {statusLoading ? (
             <svg className="w-4 h-4 animate-spin text-muted-foreground" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
             </svg>
           ) : (
             <svg className="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
           )}
           {statusLoading ? "Mengecek status pembayaran..." : "Cek Status Pembayaran QRIS"}
         </button>
       )}
 
-      <div className="flex flex-col items-center gap-1.5 pt-1">
-        <p className="text-xs text-muted-foreground text-center">
-          Anda akan diarahkan ke halaman pembayaran QRIS (berlaku 5 menit). Setelah transfer, klik tombol Cek Status Pembayaran.
-        </p>
-        {dokuPaymentUrl && (
-          <button
-            type="button"
-            onClick={() => handlePayQris(true)}
-            disabled={loading || statusLoading || isSuccess}
-            className="text-xs text-primary hover:underline font-medium disabled:opacity-50"
-          >
-            QRIS kedaluwarsa? Buat ulang tagihan QRIS baru
-          </button>
-        )}
-      </div>
+      <p className="text-xs text-muted-foreground text-center pt-1">
+        Anda akan diarahkan ke halaman QRIS (berlaku 5 menit) dan otomatis kembali setelah lunas.
+      </p>
     </div>
   )
 }

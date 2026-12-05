@@ -10,6 +10,7 @@ import { ensureDbInitialized } from "@/lib/db/init"
 
 export async function getMyInvoices() {
   const { member } = await requireMember()
+  await ensureDbInitialized()
   await checkAndApplyPenalties(member.email)
 
   const rows = await db
@@ -20,13 +21,14 @@ export async function getMyInvoices() {
     .from(invoices)
     .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
     .where(eq(invoices.memberEmail, member.email))
-    .orderBy(desc(billingPeriods.year), desc(billingPeriods.month))
+    .orderBy(desc(billingPeriods.year), desc(billingPeriods.month), desc(invoices.createdAt))
 
   return rows
 }
 
 export async function getMyStats() {
   const { member } = await requireMember()
+  await ensureDbInitialized()
   await checkAndApplyPenalties(member.email)
 
   const myInvoices = await db
@@ -49,6 +51,7 @@ export async function getMyStats() {
 
 export async function getMyInvoice(invoiceId: string) {
   const { member } = await requireMember()
+  await ensureDbInitialized()
   await checkAndApplyPenalties(member.email)
 
   const [row] = await db

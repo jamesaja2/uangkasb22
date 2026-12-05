@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 
 // Public routes that don't need auth
-const PUBLIC_ROUTES = ["/sign-in", "/api/auth", "/api/doku/callback", "/api/cron", "/unauthorized"]
+const PUBLIC_ROUTES = ["/sign-in", "/api/auth", "/api/webhook", "/api/doku/callback", "/api/cron", "/unauthorized"]
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
