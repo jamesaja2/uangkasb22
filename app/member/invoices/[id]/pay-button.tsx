@@ -65,7 +65,7 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
         body: JSON.stringify({ invoiceId }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Gagal mengecek status ke DOKU")
+      if (!res.ok) throw new Error(data.error || "Gagal mengecek status pembayaran")
 
       if (data.status === "paid") {
         setIsSuccess(true)
@@ -84,7 +84,7 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
   if (isSuccess) {
     return (
       <div className="bg-green-50 border border-green-200 text-green-800 text-sm rounded-xl p-4 font-medium text-center">
-        🎉 Pembayaran berhasil diverifikasi dari server DOKU! Memuat ulang halaman...
+        🎉 Pembayaran QRIS berhasil diverifikasi! Memuat ulang halaman...
       </div>
     )
   }
@@ -140,13 +140,13 @@ export function PayButton({ invoiceId, amount, dokuOrderId, dokuPaymentUrl }: Pa
               <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
             </svg>
           )}
-          {statusLoading ? "Mengecek ke server DOKU..." : "Cek Status Pembayaran ke DOKU"}
+          {statusLoading ? "Mengecek status pembayaran..." : "Cek Status Pembayaran QRIS"}
         </button>
       )}
 
       <div className="flex flex-col items-center gap-1.5 pt-1">
         <p className="text-xs text-muted-foreground text-center">
-          Anda akan diarahkan ke halaman pembayaran QRIS DOKU
+          Anda akan diarahkan ke halaman pembayaran QRIS (berlaku 5 menit). Setelah transfer, klik tombol Cek Status Pembayaran.
         </p>
         {dokuPaymentUrl && (
           <button

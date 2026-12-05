@@ -4,15 +4,14 @@ import { headers } from "next/headers"
 import { db } from "@/lib/db"
 import { invoices, billingPeriods, settings } from "@/lib/db/schema"
 import { eq, and, inArray } from "drizzle-orm"
-import { createQrisOrder } from "@/lib/doku"
+import { createDynamicQris } from "@/lib/payment-gateway"
 import { checkAndApplyPenalties } from "@/lib/penalty"
-import { randomUUID } from "crypto"
 
 export async function POST(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-  const { invoiceIds, appUrl: clientUrl } = await req.json()
+  const { invoiceIds } = await req.json()
   if (!invoiceIds || !Array.isArray(invoiceIds) || invoiceIds.length === 0) {
     return NextResponse.json({ error: "invoiceIds required" }, { status: 400 })
   }
@@ -31,88 +30,44 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Satu atau lebih tagihan tidak ditemukan atau bukan milik Anda" }, { status: 404 })
   }
 
-  const alreadyPaid = rows.some((row) => row.invoice.status === "paid")
-  if (alreadyPaid) {
+  if (rows.some((row) => row.invoice.status === "paid")) {
     return NextResponse.json({ error: "Beberapa tagihan sudah lunas, muat ulang halaman" }, { status: 400 })
   }
 
   const cfg = await db.select().from(settings).limit(1)
   const mdrPct = Number(cfg[0]?.mdrPercent ?? 0.7)
-  
-  let totalBaseAndPenalty = 0
-  let descriptionMonths: string[] = []
-  
-  const MONTHS_ID = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
 
-  rows.forEach((row) => {
-    totalBaseAndPenalty += row.invoice.baseAmount + row.invoice.penaltyAmount
-    if (row.period) {
-      descriptionMonths.push(`${MONTHS_ID[(row.period.month ?? 1) - 1]} ${row.period.year.toString().substring(2)}`)
-    }
+  let totalWithMdr = 0
+  const rowTotals = rows.map((row) => {
+    const rowBaseTotal = row.invoice.baseAmount + row.invoice.penaltyAmount
+    const rowTotal = mdrPct > 0 ? Math.ceil(rowBaseTotal / (1 - mdrPct / 100)) : rowBaseTotal
+    const rowMdr = rowTotal - rowBaseTotal
+    totalWithMdr += rowTotal
+    return { id: row.invoice.id, rowTotal, rowMdr }
   })
 
-  // Calculate gross amount so merchant gets exactly totalBaseAndPenalty after MDR deduction
-  const totalWithMdr = Math.ceil(totalBaseAndPenalty / (1 - (mdrPct / 100)))
-  const mdrAmount = totalWithMdr - totalBaseAndPenalty
-
-  const orderId = `MULTI-${randomUUID().substring(0, 8).toUpperCase()}-${Date.now()}`
-
-  // Gunakan URL dari browser klien atau domain resmi
-  const originHeader = req.headers.get("origin") || req.headers.get("referer")
-  let derivedUrl = clientUrl
-  if (!derivedUrl && originHeader) {
-    try {
-      derivedUrl = new URL(originHeader).origin
-    } catch {
-      // abaikan
-    }
-  }
-  const appUrl = derivedUrl || "https://kas.jamestimothy.com"
-
   try {
-    const result = await createQrisOrder({
-      orderId,
-      amount: totalWithMdr,
-      email: session.user.email,
-      name: session.user.name || session.user.email,
-      description: `Bayar Kas ${descriptionMonths.join(", ")} - ${cfg[0]?.organizationName ?? "KasKu"}`,
-      invoiceId: invoiceIds[0], // Return to the first invoice for callback_url
-      appUrl,
-    })
+    const qris = await createDynamicQris(totalWithMdr)
 
-    const paymentUrl =
-      result.response?.payment?.url ||
-      result.payment?.url ||
-      result.response?.payment_url ||
-      ""
-
-    if (!paymentUrl) {
-      console.error("[DOKU] Response did not contain payment URL:", result)
-      return NextResponse.json({ error: "Gagal mendapatkan URL pembayaran dari DOKU" }, { status: 500 })
-    }
-
-    // Save DOKU order info to ALL selected invoices
-    // We also recalculate mdrAmount per invoice proportionally, or just save the total as combined.
-    // For simplicity, we just divide mdrAmount by the number of invoices or calculate individually.
-    
-    // Calculate individual MDR to store in db correctly:
-    for (const row of rows) {
-      const rowBaseTotal = row.invoice.baseAmount + row.invoice.penaltyAmount
-      const rowTotal = Math.ceil(rowBaseTotal / (1 - (mdrPct / 100)))
-      const rowMdr = rowTotal - rowBaseTotal
-
+    for (const item of rowTotals) {
       await db.update(invoices).set({
-        dokuOrderId: orderId,
-        dokuPaymentUrl: paymentUrl,
-        mdrAmount: rowMdr,
-        totalAmount: rowTotal,
+        dokuOrderId: qris.trx_id,
+        dokuPaymentUrl: qris.qris_url,
+        mdrAmount: item.rowMdr,
+        totalAmount: item.rowTotal,
         updatedAt: new Date(),
-      }).where(eq(invoices.id, row.invoice.id))
+      }).where(eq(invoices.id, item.id))
     }
 
-    return NextResponse.json({ paymentUrl, orderId, totalAmount: totalWithMdr })
+    return NextResponse.json({
+      paymentUrl: qris.qris_url,
+      orderId: qris.trx_id,
+      qrisId: qris.qris_id,
+      expiresAt: qris.expires_at,
+      totalAmount: totalWithMdr,
+    })
   } catch (err: any) {
-    console.error("[v0] DOKU multi-order error:", err)
-    return NextResponse.json({ error: err.message }, { status: 500 })
+    console.error("[Payment Gateway] create-multi-order error:", err)
+    return NextResponse.json({ error: err.message || "Gagal membuat QRIS" }, { status: 500 })
   }
 }

@@ -4,7 +4,7 @@ import { headers } from "next/headers"
 import { db } from "@/lib/db"
 import { invoices, paymentLogs, billingPeriods, settings } from "@/lib/db/schema"
 import { eq } from "drizzle-orm"
-import { checkDokuOrderStatus } from "@/lib/doku"
+import { checkGatewayPayment } from "@/lib/payment-gateway"
 import { randomUUID } from "crypto"
 import { sendPaymentSuccessEmail } from "@/lib/email"
 
@@ -30,77 +30,102 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invoice tidak ditemukan" }, { status: 404 })
     }
 
-    // Jika di database sudah lunas
     if (inv.status === "paid") {
       return NextResponse.json({ success: true, status: "paid", updated: false })
     }
 
-    // Jika belum ada pesanan DOKU yang dibuat
     if (!inv.dokuOrderId) {
-      return NextResponse.json({ success: true, status: inv.status, message: "Belum ada kode transaksi DOKU" })
+      return NextResponse.json({
+        success: true,
+        status: inv.status,
+        message: "Belum ada transaksi QRIS yang dibuat. Klik Bayar via QRIS terlebih dahulu.",
+      })
     }
 
-    // Cek langsung ke server DOKU
-    const dokuResult = await checkDokuOrderStatus(inv.dokuOrderId)
-    if (!dokuResult) {
-      return NextResponse.json({ 
-        success: false, 
-        error: "Gagal menghubungi server DOKU atau status pesanan belum tersedia" 
-      }, { status: 502 })
-    }
+    // Ambil semua tagihan dengan trx_id yang sama (mendukung single maupun multi-invoice)
+    const relatedInvoices = await db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.dokuOrderId, inv.dokuOrderId))
 
-    const txStatus = dokuResult.transaction?.status?.toUpperCase() || dokuResult.order?.status?.toUpperCase()
+    const unpaidRelated = relatedInvoices.filter((r) => r.status !== "paid")
+    const expectedAmount = unpaidRelated.reduce(
+      (sum, r) => sum + (r.totalAmount || r.baseAmount + r.penaltyAmount + r.mdrAmount),
+      0
+    )
 
-    if (txStatus === "SUCCESS" || txStatus === "DONE" || txStatus === "PAID") {
-      await db.update(invoices).set({
-        status: "paid",
-        paymentMethod: "qris",
-        paidAt: new Date(),
-        updatedAt: new Date(),
-      }).where(eq(invoices.id, inv.id))
+    const result = await checkGatewayPayment({
+      amount: expectedAmount,
+      trxId: inv.dokuOrderId,
+    })
 
-      const existingLog = await db
-        .select()
-        .from(paymentLogs)
-        .where(eq(paymentLogs.invoiceId, inv.id))
-        .limit(1)
+    if (result.paid) {
+      const paidAt = result.transaction?.transaction_time
+        ? new Date(result.transaction.transaction_time)
+        : new Date()
+      const [cfg] = await db.select().from(settings).limit(1)
+      const issuer = result.transaction?.payer_issuer ? ` (${result.transaction.payer_issuer})` : ""
 
-      if (existingLog.length === 0) {
-        await db.insert(paymentLogs).values({
-          id: randomUUID(),
-          invoiceId: inv.id,
-          memberEmail: inv.memberEmail,
-          amount: inv.totalAmount || (inv.baseAmount + inv.penaltyAmount + inv.mdrAmount),
-          method: "qris",
+      for (const target of unpaidRelated) {
+        await db.update(invoices).set({
           status: "paid",
-          note: `DOKU QRIS - verifikasi manual status untuk order ${inv.dokuOrderId}`,
-        })
+          paymentMethod: "qris",
+          paidAt,
+          updatedAt: new Date(),
+        }).where(eq(invoices.id, target.id))
 
-        const [period] = await db.select().from(billingPeriods).where(eq(billingPeriods.id, inv.billingPeriodId)).limit(1)
-        const [cfg] = await db.select().from(settings).limit(1)
-        await sendPaymentSuccessEmail({
-          to: inv.memberEmail,
-          orgName: cfg?.organizationName ?? "KasKu Arisan",
-          month: period?.month,
-          year: period?.year,
-          amount: inv.totalAmount || (inv.baseAmount + inv.penaltyAmount + inv.mdrAmount),
-          method: "QRIS DOKU",
-          paidAt: new Date(),
-          invoiceId: inv.id,
-        })
+        const existingLog = await db
+          .select()
+          .from(paymentLogs)
+          .where(eq(paymentLogs.invoiceId, target.id))
+          .limit(1)
+
+        if (existingLog.length === 0) {
+          const targetAmount = target.totalAmount || target.baseAmount + target.penaltyAmount + target.mdrAmount
+          await db.insert(paymentLogs).values({
+            id: randomUUID(),
+            invoiceId: target.id,
+            memberEmail: target.memberEmail,
+            amount: targetAmount,
+            method: "qris",
+            status: "paid",
+            note: `QRIS GoPay Merchant${issuer} - ${inv.dokuOrderId}`,
+          })
+
+          const [period] = target.billingPeriodId && target.billingPeriodId !== "custom"
+            ? await db.select().from(billingPeriods).where(eq(billingPeriods.id, target.billingPeriodId)).limit(1)
+            : [undefined]
+
+          await sendPaymentSuccessEmail({
+            to: target.memberEmail,
+            orgName: cfg?.organizationName ?? "KasKu Arisan",
+            month: period?.month,
+            year: period?.year,
+            title: target.title,
+            amount: targetAmount,
+            method: `QRIS${issuer}`,
+            paidAt,
+            invoiceId: target.id,
+          })
+        }
       }
 
-      return NextResponse.json({ success: true, status: "paid", updated: true, dokuResult })
+      return NextResponse.json({
+        success: true,
+        status: "paid",
+        updated: true,
+        transaction: result.transaction,
+      })
     }
 
-    return NextResponse.json({ 
-      success: true, 
-      status: inv.status, 
-      dokuStatus: txStatus || "PENDING",
-      message: txStatus ? `Status DOKU: ${txStatus}` : "Pembayaran belum dikonfirmasi DOKU" 
+    return NextResponse.json({
+      success: true,
+      status: inv.status,
+      dokuStatus: "PENDING",
+      message: "Pembayaran belum terdeteksi. Jika sudah transfer, tunggu beberapa detik lalu klik Cek Status lagi.",
     })
   } catch (err: any) {
-    console.error("[DOKU Check Status API Error]:", err)
+    console.error("[Payment Gateway Check Status Error]:", err)
     return NextResponse.json({ error: err.message || "Terjadi kesalahan sistem" }, { status: 500 })
   }
 }

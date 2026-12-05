@@ -93,7 +93,12 @@ export default function InvoicesClient({
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return invoices.filter((r) => {
-      const matchStatus = filter === "all" || r.invoice.status === filter
+      const matchStatus =
+        filter === "all"
+          ? true
+          : filter === "unpaid"
+            ? r.invoice.status !== "paid"
+            : r.invoice.status === filter
       const matchPeriod =
         selectedPeriodId === "all"
           ? true
