@@ -183,6 +183,7 @@ export async function getAllInvoices(filters?: { status?: string; month?: number
 
 export async function getInvoicesWithPeriod() {
   await requireAdmin()
+  await ensureDbInitialized()
   await checkAndApplyPenalties()
   const rows = await db
     .select({
@@ -193,24 +194,46 @@ export async function getInvoicesWithPeriod() {
     .from(invoices)
     .leftJoin(billingPeriods, eq(invoices.billingPeriodId, billingPeriods.id))
     .leftJoin(members, eq(invoices.memberEmail, members.email))
-    .orderBy(desc(invoices.createdAt))
+    .orderBy(desc(billingPeriods.year), desc(billingPeriods.month), desc(invoices.createdAt))
 
   return rows
 }
 
-export async function markAsPaidCash(invoiceId: string, note?: string) {
+export async function markAsPaidManual(
+  invoiceId: string,
+  options?: {
+    method?: "cash" | "qris"
+    waivePenalty?: boolean
+    note?: string
+  }
+) {
   const { session } = await requireAdmin()
+  await ensureDbInitialized()
 
   const [inv] = await db.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1)
   if (!inv) throw new Error("Invoice tidak ditemukan")
   if (inv.status === "paid") throw new Error("Invoice sudah lunas")
 
+  const method: "cash" | "qris" = options?.method === "qris" ? "qris" : "cash"
+  const waivePenalty = Boolean(options?.waivePenalty)
+  const finalPenalty = waivePenalty ? 0 : inv.penaltyAmount
+  const finalPenaltyWeeks = waivePenalty ? 0 : inv.penaltyWeeks
+  const finalAmount = inv.baseAmount + finalPenalty
+  const defaultNote = method === "qris" ? "Dibayar via QRIS (manual admin)" : "Dibayar tunai"
+  const finalNote = options?.note?.trim()
+    ? (waivePenalty ? `${options.note.trim()} (Tanpa Denda)` : options.note.trim())
+    : (waivePenalty ? `${defaultNote} (Tanpa Denda)` : defaultNote)
+
   await db.update(invoices).set({
     status: "paid",
-    paymentMethod: "cash",
+    paymentMethod: method,
+    penaltyAmount: finalPenalty,
+    penaltyWeeks: finalPenaltyWeeks,
+    totalAmount: finalAmount,
+    mdrAmount: 0,
     paidAt: new Date(),
     paidBy: session.user.email,
-    notes: note,
+    notes: finalNote,
     updatedAt: new Date(),
   }).where(eq(invoices.id, invoiceId))
 
@@ -218,29 +241,89 @@ export async function markAsPaidCash(invoiceId: string, note?: string) {
     id: randomUUID(),
     invoiceId,
     memberEmail: inv.memberEmail,
-    amount: inv.baseAmount + inv.penaltyAmount, // cash doesn't charge MDR
-    method: "cash",
+    amount: finalAmount,
+    method,
     status: "paid",
-    note: note ?? "Dibayar tunai",
+    note: finalNote,
     createdBy: session.user.email,
   })
 
-  const [period] = await db.select().from(billingPeriods).where(eq(billingPeriods.id, inv.billingPeriodId)).limit(1)
+  const [period] = inv.billingPeriodId && inv.billingPeriodId !== "custom"
+    ? await db.select().from(billingPeriods).where(eq(billingPeriods.id, inv.billingPeriodId)).limit(1)
+    : [undefined]
   const cfg = await getSettings()
   await sendPaymentSuccessEmail({
     to: inv.memberEmail,
     orgName: cfg?.organizationName ?? "KasKu Arisan",
     month: period?.month,
     year: period?.year,
-    amount: inv.baseAmount + inv.penaltyAmount,
-    method: "Cash (Tunai)",
+    title: inv.title,
+    amount: finalAmount,
+    method: method === "qris" ? "QRIS (Manual Admin)" : "Cash (Tunai)",
     paidAt: new Date(),
     invoiceId,
   })
 
   revalidatePath("/admin/invoices")
+  revalidatePath("/admin/wallets")
   revalidatePath("/admin")
   revalidatePath("/", "layout")
+}
+
+export async function markAsPaidCash(invoiceId: string, note?: string) {
+  return markAsPaidManual(invoiceId, { method: "cash", waivePenalty: false, note })
+}
+
+export async function createCustomInvoices(data: {
+  title: string
+  amount: number
+  dueDate: string
+  memberEmails: string[]
+  notes?: string
+}) {
+  await requireAdmin()
+  await ensureDbInitialized()
+
+  const title = data.title.trim()
+  if (!title) throw new Error("Judul tagihan khusus wajib diisi")
+
+  const amount = Math.round(Number(data.amount))
+  if (isNaN(amount) || amount <= 0) throw new Error("Nominal tagihan harus lebih besar dari 0")
+
+  if (!data.dueDate) throw new Error("Tanggal jatuh tempo wajib diisi")
+  const dueDate = new Date(data.dueDate)
+  if (isNaN(dueDate.getTime())) throw new Error("Format tanggal jatuh tempo tidak valid")
+
+  const uniqueEmails = Array.from(new Set(data.memberEmails.map((e) => e.trim().toLowerCase()).filter(Boolean)))
+  if (uniqueEmails.length === 0) throw new Error("Pilih minimal satu anggota")
+
+  const createdIds: string[] = []
+  for (const email of uniqueEmails) {
+    const id = randomUUID()
+    await db.insert(invoices).values({
+      id,
+      memberEmail: email,
+      billingPeriodId: "custom",
+      title,
+      dueDate,
+      isCustom: true,
+      baseAmount: amount,
+      penaltyAmount: 0,
+      mdrAmount: 0,
+      totalAmount: amount,
+      status: "unpaid",
+      penaltyWeeks: 0,
+      notes: data.notes?.trim() || null,
+    })
+    createdIds.push(id)
+  }
+
+  revalidatePath("/admin/invoices")
+  revalidatePath("/admin")
+  revalidatePath("/member/invoices")
+  revalidatePath("/", "layout")
+
+  return { created: createdIds.length, ids: createdIds }
 }
 
 export async function applyPenalties() {
@@ -288,16 +371,22 @@ export async function sendReminderEmails(options?: string | { invoiceId?: string
   let sent = 0
   let lastError = ""
   for (const { invoice: inv, period } of targetInvoices) {
-    if (!period) continue
+    const effectiveDueDate = inv.dueDate
+      ? new Date(inv.dueDate)
+      : period?.dueDate
+        ? new Date(period.dueDate)
+        : null
+    if (!effectiveDueDate) continue
     const res = await sendInvoiceEmail({
       to: inv.memberEmail,
       orgName: cfg?.organizationName ?? "KasKu Arisan",
-      month: period.month,
-      year: period.year,
+      month: period?.month,
+      year: period?.year,
+      title: inv.title,
       baseAmount: inv.baseAmount,
       penaltyAmount: inv.penaltyAmount,
-      totalAmount: inv.totalAmount,
-      dueDate: new Date(period.dueDate),
+      totalAmount: inv.baseAmount + inv.penaltyAmount,
+      dueDate: effectiveDueDate,
       invoiceId: inv.id,
       status: inv.status,
     })
@@ -537,8 +626,8 @@ export async function getWalletsSummary() {
       id: `inv-${inv.id}`,
       date: inv.paidAt || inv.createdAt,
       wallet: inv.paymentMethod === "qris" ? "qris" : "cash",
-      category: "Iuran Siswa",
-      title: `Iuran Bulan ${periodStr}`,
+      category: inv.isCustom ? "Tagihan Khusus" : "Iuran Siswa",
+      title: inv.title ? inv.title : `Iuran Bulan ${periodStr}`,
       description: `Siswa: ${student}${inv.penaltyAmount > 0 ? ` (Denda: Rp ${inv.penaltyAmount.toLocaleString('id-ID')})` : ''}`,
       type: "IN",
       amount: inv.baseAmount + inv.penaltyAmount,

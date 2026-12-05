@@ -31,8 +31,9 @@ const MONTHS_ID = [
 export async function sendInvoiceEmail(data: {
   to: string
   orgName: string
-  month: number
-  year: number
+  month?: number | null
+  year?: number | null
+  title?: string | null
   baseAmount: number
   penaltyAmount: number
   totalAmount: number
@@ -40,12 +41,16 @@ export async function sendInvoiceEmail(data: {
   invoiceId: string
   status: string
 }): Promise<{ success: boolean; error?: string }> {
-  const monthName = MONTHS_ID[data.month - 1]
+  const periodLabel = data.title
+    ? data.title
+    : data.month && data.year
+      ? `${MONTHS_ID[data.month - 1]} ${data.year}`
+      : "Tagihan Kas"
   const dueDateStr = format(data.dueDate, "d MMMM yyyy", { locale: localeId })
   const isOverdue = data.status === "overdue"
   const subject = isOverdue
-    ? `[DENDA] Tagihan Kas ${monthName} ${data.year} - ${data.orgName}`
-    : `Tagihan Kas ${monthName} ${data.year} - ${data.orgName}`
+    ? `[DENDA] Tagihan ${periodLabel} - ${data.orgName}`
+    : `Tagihan ${periodLabel} - ${data.orgName}`
 
   const html = `
 <!DOCTYPE html>
@@ -80,7 +85,7 @@ export async function sendInvoiceEmail(data: {
     </div>
     <div class="body">
       <span class="status-badge">${isOverdue ? "TERLAMBAT - Ada Denda" : "Belum Dibayar"}</span>
-      <p style="font-size:15px;color:#374151;margin-bottom:20px;">Halo, berikut adalah tagihan iuran kas <strong>${monthName} ${data.year}</strong> untuk Anda.</p>
+      <p style="font-size:15px;color:#374151;margin-bottom:20px;">Halo, berikut adalah tagihan <strong>${periodLabel}</strong> untuk Anda.</p>
       <div>
         <div class="detail-row">
           <span class="detail-label">Iuran Pokok</span>
@@ -141,12 +146,17 @@ export async function sendPaymentSuccessEmail(data: {
   orgName: string
   month?: number | null
   year?: number | null
+  title?: string | null
   amount: number
   method: string
   paidAt: Date
   invoiceId: string
 }): Promise<{ success: boolean; error?: string }> {
-  const periodStr = data.month && data.year ? `${MONTHS_ID[data.month - 1]} ${data.year}` : "Iuran Kas"
+  const periodStr = data.title
+    ? data.title
+    : data.month && data.year
+      ? `${MONTHS_ID[data.month - 1]} ${data.year}`
+      : "Iuran Kas"
   const paidAtStr = format(data.paidAt, "d MMMM yyyy HH:mm", { locale: localeId })
   const subject = `[LUNAS] Bukti Pembayaran ${periodStr} - ${data.orgName}`
 

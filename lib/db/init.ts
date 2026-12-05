@@ -60,6 +60,10 @@ export async function ensureDbInitialized() {
         "ipAddress" TEXT,
         "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS title TEXT;
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS "dueDate" TIMESTAMP;
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS "isCustom" BOOLEAN NOT NULL DEFAULT FALSE;
     `)
     isInitialized = true
   } catch (e) {

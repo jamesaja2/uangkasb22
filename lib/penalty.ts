@@ -24,8 +24,13 @@ export async function checkAndApplyPenalties(memberEmail?: string) {
     const msPerWeek = 7 * 24 * 60 * 60 * 1000
 
     for (const { invoice: inv, period } of targetRows) {
-      if (!period || !period.dueDate) continue
-      const dueDate = new Date(period.dueDate)
+      const effectiveDueDate = inv.dueDate
+        ? new Date(inv.dueDate)
+        : period?.dueDate
+          ? new Date(period.dueDate)
+          : null
+      if (!effectiveDueDate) continue
+      const dueDate = effectiveDueDate
 
       let weeksOverdue = 0
       let newStatus = inv.status
